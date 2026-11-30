@@ -257,7 +257,7 @@
   },
   "quota": {
     "checking": "🔄 Checking quota status...",
-    "not_found": "❌ <b>Account #{id} not found</b>\n\nUse /accounts to see your saved accounts.",
+    "not_found": "⚠️ <b>Could not retrieve quota info</b>\n\nMake sure Antigravity is running, or add a Google account via /login and check /accounts.",
     "error": "❌ Error: {error}",
     "header": "📊 Account and Quota Status\n",
     "plan": "📋 Plan: {plan}",
@@ -290,7 +290,22 @@
     "token_status_expiring": "🟡 Expiring soon  —  <b>{mins} min</b> left",
     "token_status_expired": "🔴 Expired  —  use /login to refresh",
     "reset_relative": "    <i>reset: {time}</i>",
-    "usage": "ℹ️ <b>Usage</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\nExample: <code>/getinfo 1</code>\nUse /accounts to see your account IDs."
+    "usage": "ℹ️ <b>Usage</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\nExample: <code>/getinfo 1</code>\nUse /accounts to see your account IDs.",
+    "account_not_found": "❌ <b>Account #{id} not found</b>\n\nUse /accounts to see your saved accounts.",
+    "live_title": "📊 <b>Antigravity Quota Status</b>",
+    "offline_fallback_note": "<i>ℹ️ Antigravity is closed — fetched from saved account</i>",
+    "group_gemini": "Gemini Models",
+    "group_claude_gpt": "Claude & GPT Models",
+    "window_weekly": "Weekly Limit",
+    "window_5h": "5-Hour Limit",
+    "window_daily": "Daily Limit",
+    "bucket_paused_weekly": "Paused — weekly limit reached",
+    "time_days_hours": "{days}d {hours}h",
+    "time_hours_mins": "{hours}h {mins}m",
+    "time_mins": "{mins}m",
+    "banked_resets": "🎟️ Banked Resets  —  <b>{count}</b>",
+    "updated_at": "⏱️ Updated: <code>{time}</code>",
+    "btn_refresh": "Refresh"
   },
   "response_too_long": "⚠️ Response too long. Use /latest to see the full version.",
   "window": {

@@ -257,7 +257,7 @@
   },
   "quota": {
     "checking": "🔄 Kota bilgisi okunuyor...",
-    "not_found": "❌ <b>Hesap #{id} bulunamadı</b>\n\nKayıtlı hesaplarınızı görmek için /accounts kullanın.",
+    "not_found": "⚠️ <b>Kota bilgisi alınamadı</b>\n\nAntigravity açık olduğundan emin olun veya /login ile hesap ekleyip /accounts üzerinden kontrol edin.",
     "error": "❌ Hata: {error}",
     "header": "📊 Hesap ve Kota Bilgisi\n",
     "plan": "📋 Plan: {plan}",
@@ -290,7 +290,22 @@
     "token_status_expiring": "🟡 Süresi doluyor  —  <b>{mins} dk</b> kaldı",
     "token_status_expired": "🔴 Süresi doldu  —  yenilemek için /login kullanın",
     "reset_relative": "    <i>sıfırlama: {time}</i>",
-    "usage": "ℹ️ <b>Kullanım</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\nÖrnek: <code>/getinfo 1</code>\nHesap ID'lerinizi görmek için /accounts kullanın."
+    "usage": "ℹ️ <b>Kullanım</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\nÖrnek: <code>/getinfo 1</code>\nHesap ID'lerinizi görmek için /accounts kullanın.",
+    "account_not_found": "❌ <b>Hesap #{id} bulunamadı</b>\n\nKayıtlı hesaplarınızı görmek için /accounts kullanın.",
+    "live_title": "📊 <b>Antigravity Kota Durumu</b>",
+    "offline_fallback_note": "<i>ℹ️ Antigravity kapalı — kayıtlı hesaptan alındı</i>",
+    "group_gemini": "Gemini Modelleri",
+    "group_claude_gpt": "Claude ve GPT Modelleri",
+    "window_weekly": "Haftalık Limit",
+    "window_5h": "5 Saatlik Limit",
+    "window_daily": "Günlük Limit",
+    "bucket_paused_weekly": "Haftalık limit dolduğu için pasif",
+    "time_days_hours": "{days}g {hours}sa",
+    "time_hours_mins": "{hours}sa {mins}dk",
+    "time_mins": "{mins}dk",
+    "banked_resets": "🎟️ Yedek Sıfırlama Hakkı  —  <b>{count}</b>",
+    "updated_at": "⏱️ Güncelleme: <code>{time}</code>",
+    "btn_refresh": "Yenile"
   },
   "response_too_long": "⚠️ Yanıt çok uzun, /latest ile tam halini görebilirsiniz.",
   "window": {

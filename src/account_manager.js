@@ -17,6 +17,7 @@ const { exec } = require('child_process');
 const { URLSearchParams } = require('url');
 const crypto = require('crypto');
 const ProtobufUtils = require('./protobuf_utils');
+const { normalizeQuotaGroups, extractCreditsInfo, TRACKED_MODEL_RE } = require('./quota_formatter');
 
 // ─── OAuth Constants ──────────────────────────────────────────────────────────
 // Google OAuth client credentials for Antigravity cloud access
@@ -134,19 +135,95 @@ const URLS = {
 
 // ─── Quota API endpoints (sandbox first, exactly matching AntigravityManager) ─
 const QUOTA_API_ENDPOINTS = [
-    'https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:fetchAvailableModels',
     'https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels',
     'https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels',
+    'https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:fetchAvailableModels',
 ];
 
 const QUOTA_SUMMARY_ENDPOINTS = [
-    'https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:retrieveUserQuotaSummary',
     'https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary',
     'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary',
+    'https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:retrieveUserQuotaSummary',
 ];
 
-// Mirrors AntigravityManager's FALLBACK_VERSION
-const FALLBACK_VERSION = '2.0.3';
+// Modern fallback version — `retrieveUserQuotaSummary` gates the `Gemini Models`
+// quota group on Antigravity >= 2.29+ User-Agent strings (2.0.3 omitted Gemini).
+const FALLBACK_VERSION = '2.36.0';
+let _cachedAgVersion = null;
+
+function resolveAntigravityVersion() {
+    if (process.env.ANTIGRAVITY_VERSION && process.env.ANTIGRAVITY_VERSION.trim()) {
+        return process.env.ANTIGRAVITY_VERSION.trim();
+    }
+    if (_cachedAgVersion) {
+        return _cachedAgVersion;
+    }
+
+    const versionFiles = [];
+    if (process.env.ANTIGRAVITY_AGENT_PATH) {
+        versionFiles.push(path.join(path.dirname(process.env.ANTIGRAVITY_AGENT_PATH), '.version'));
+    }
+    versionFiles.push(
+        '/opt/antigravity-standalone/.version',
+        '/opt/antigravity/.version',
+        path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Antigravity', '.version')
+    );
+
+    for (const vf of versionFiles) {
+        try {
+            if (vf && fs.existsSync(vf)) {
+                const raw = fs.readFileSync(vf, 'utf8').trim();
+                const m = raw.match(/^(\d+\.\d+\.\d+)/);
+                if (m) {
+                    _cachedAgVersion = m[1];
+                    return _cachedAgVersion;
+                }
+            }
+        } catch (_) {}
+    }
+
+    if (process.platform === 'darwin') {
+        const plistCandidates = [
+            path.join(os.homedir(), 'Applications', 'Antigravity.app', 'Contents', 'Info.plist'),
+            '/Applications/Antigravity.app/Contents/Info.plist',
+        ];
+        for (const plist of plistCandidates) {
+            try {
+                if (fs.existsSync(plist)) {
+                    const xml = fs.readFileSync(plist, 'utf8');
+                    const m = xml.match(/<key>CFBundleShortVersionString<\/key>\s*<string>(\d+\.\d+\.\d+)/);
+                    if (m) {
+                        _cachedAgVersion = m[1];
+                        return _cachedAgVersion;
+                    }
+                }
+            } catch (_) {}
+        }
+    }
+
+    const ideProductCandidates = [
+        process.env.ANTIGRAVITY_IDE_PATH
+            ? path.join(path.dirname(process.env.ANTIGRAVITY_IDE_PATH), 'resources', 'app', 'product.json')
+            : '',
+        '/opt/antigravity-ide/resources/app/product.json',
+    ];
+    for (const pf of ideProductCandidates) {
+        try {
+            if (pf && fs.existsSync(pf)) {
+                const prod = JSON.parse(fs.readFileSync(pf, 'utf8'));
+                if (typeof prod.ideVersion === 'string' && /^\d+\.\d+\.\d+/.test(prod.ideVersion)) {
+                    const majorMinor = parseFloat(prod.ideVersion);
+                    const fallbackMajorMinor = parseFloat(FALLBACK_VERSION);
+                    _cachedAgVersion = majorMinor >= fallbackMajorMinor ? prod.ideVersion : FALLBACK_VERSION;
+                    return _cachedAgVersion;
+                }
+            }
+        } catch (_) {}
+    }
+
+    _cachedAgVersion = FALLBACK_VERSION;
+    return _cachedAgVersion;
+}
 
 /**
  * Build the User-Agent header exactly as AntigravityManager does.
@@ -155,7 +232,7 @@ const FALLBACK_VERSION = '2.0.3';
 function buildUserAgent() {
     const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'darwin' : 'linux';
     const arch = process.arch === 'x64' ? 'amd64' : process.arch === 'arm64' ? 'arm64' : process.arch;
-    return `antigravity/${FALLBACK_VERSION} ${platform}/${arch}`;
+    return `antigravity/${resolveAntigravityVersion()} ${platform}/${arch}`;
 }
 
 /** Shared internal API headers, matching AntigravityManager's buildInternalApiHeaders. */
@@ -538,21 +615,15 @@ async function refreshAccessToken(refreshToken) {
 }
 
 /**
- * Regex to identify tracked models (mirrors AntigravityManager's isTrackedModel).
- */
-const TRACKED_MODEL_RE = /^(gemini|claude|gpt|image|imagen)/i;
-
-/**
- * Fetch the project context (subscription tier + project ID) from the
- * loadCodeAssist endpoint. Mirrors AntigravityManager's fetchProjectContext.
+ * Fetch the project context (subscription tier, AI credits, + project ID) from
+ * the loadCodeAssist endpoint.
  *
  * @param {string} accessToken
- * @returns {Promise<{projectId?: string, subscriptionTier?: string}>}
+ * @returns {Promise<{projectId?: string, subscriptionTier?: string, aiCredits?: object}>}
  */
 async function fetchProjectContext(accessToken) {
-    // Match AntigravityManager's endpoint order: prod → sandbox
-    const endpoints = [URLS.LOAD_PROJECT, URLS.LOAD_PROJECT_SAND];
-    const body = { metadata: { ideType: 'ANTIGRAVITY' } };
+    const endpoints = [URLS.LOAD_PROJECT_DAILY, URLS.LOAD_PROJECT, URLS.LOAD_PROJECT_SAND];
+    const body = { metadata: { ideType: 'ANTIGRAVITY', ideVersion: resolveAntigravityVersion() } };
     let lastError;
 
     for (const endpoint of endpoints) {
@@ -576,9 +647,14 @@ async function fetchProjectContext(accessToken) {
                 subscriptionTier = (preferred.name || preferred.id || '').trim();
             }
 
+            const rawCredits = (paidTier && Array.isArray(paidTier.availableCredits) && paidTier.availableCredits)
+                || (data.currentTier && Array.isArray(data.currentTier.availableCredits) && data.currentTier.availableCredits);
+            const aiCredits = extractCreditsInfo(rawCredits);
+
             return {
                 projectId: typeof data.cloudaicompanionProject === 'string' ? data.cloudaicompanionProject : undefined,
                 subscriptionTier: subscriptionTier || undefined,
+                aiCredits,
             };
         } catch (e) {
             lastError = e;
@@ -597,13 +673,17 @@ async function fetchProjectContext(accessToken) {
  *
  * @param {object} data - Raw API response ({ models, deprecatedModelIds })
  * @param {string|undefined} subscriptionTier
- * @returns {{ models: object, subscription_tier?: string }}
+ * @param {object|undefined} aiCredits
+ * @returns {{ models: object, subscription_tier?: string, ai_credits?: object }}
  */
-function parseQuotaResponse(data, subscriptionTier) {
+function parseQuotaResponse(data, subscriptionTier, aiCredits) {
     const result = {
         models: {},
         subscription_tier: subscriptionTier,
     };
+    if (aiCredits) {
+        result.ai_credits = aiCredits;
+    }
 
     for (const [modelName, info] of Object.entries(data.models || {})) {
         if (!TRACKED_MODEL_RE.test(modelName)) {
@@ -638,19 +718,16 @@ function parseQuotaResponse(data, subscriptionTier) {
 /**
  * Fetch quota info for an account from Google Cloud Code APIs.
  *
- * Exactly mirrors AntigravityManager's GoogleAPIService.fetchQuota():
- * 1. Fetch project context (tier + projectId) via loadCodeAssist.
- * 2. POST quota endpoints in sandbox-first order with proper User-Agent.
- * 3. On 403 WITH projectId → retry same endpoint WITHOUT projectId.
- * 4. On 403 WITHOUT projectId → consumer account; return unlimited fallback.
- * 5. On 5xx/429 → fall back to next endpoint.
+ * 1. Fetch project context (tier + aiCredits + projectId) via loadCodeAssist.
+ * 2. POST quota endpoints in daily-prod-first order with current Antigravity User-Agent.
+ * 3. Fetch grouped quota summary (`Gemini Models` + `Claude and GPT models` weekly/5h limits).
  *
  * @param {string} accessToken
- * @returns {Promise<{models: object, subscription_tier?: string, _unlimited?: boolean}>}
+ * @returns {Promise<{models: object, subscription_tier?: string, ai_credits?: object, quota_groups?: Array, banked_resets?: number, _unlimited?: boolean}>}
  */
 async function fetchQuota(accessToken) {
     // Step 1 — project context (non-fatal)
-    const { projectId, subscriptionTier } = await fetchProjectContext(accessToken);
+    const { projectId, subscriptionTier, aiCredits } = await fetchProjectContext(accessToken);
     logInfo(`[account_manager] fetchQuota: projectId=${projectId || 'none'}, tier=${subscriptionTier || 'none'}`);
 
     const baseBody = projectId ? { project: projectId } : {};
@@ -675,13 +752,23 @@ async function fetchQuota(accessToken) {
                             retriedWithoutProject = true;
                             continue;
                         }
-                        // 403 without project — consumer/non-enterprise account
-                        logInfo(`[account_manager] Quota FORBIDDEN (consumer account) — returning unlimited fallback`);
-                        return {
+                        // 403 without project — consumer/non-enterprise account; still check quota summary
+                        logInfo(`[account_manager] Quota FORBIDDEN on models — checking quota summary fallback`);
+                        const fallback = {
                             models: {},
                             subscription_tier: subscriptionTier,
                             _unlimited: true,
                         };
+                        if (aiCredits) fallback.ai_credits = aiCredits;
+                        try {
+                            const summary = await fetchQuotaSummary(accessToken, projectId);
+                            if (summary && summary.groups && summary.groups.length > 0) {
+                                fallback.quota_groups = summary.groups;
+                                if (summary.bankedResets > 0) fallback.banked_resets = summary.bankedResets;
+                                fallback._unlimited = false;
+                            }
+                        } catch (_) {}
+                        return fallback;
                     }
                     if (status === 401) {
                         throw new Error(`UNAUTHORIZED: invalid credentials`);
@@ -696,12 +783,14 @@ async function fetchQuota(accessToken) {
                 }
 
                 // Attach group-level quota summary (weekly/five-hour limits per model family).
-                // Mirrors AntigravityManager GoogleAPIService.fetchQuota() at line 1066.
-                const quotaResult = parseQuotaResponse(result, subscriptionTier);
+                const quotaResult = parseQuotaResponse(result, subscriptionTier, aiCredits);
                 try {
-                    const groups = await fetchQuotaSummary(accessToken, projectId);
-                    if (groups) {
-                        quotaResult.quota_groups = groups;
+                    const summary = await fetchQuotaSummary(accessToken, projectId);
+                    if (summary && summary.groups && summary.groups.length > 0) {
+                        quotaResult.quota_groups = summary.groups;
+                        if (summary.bankedResets > 0) {
+                            quotaResult.banked_resets = summary.bankedResets;
+                        }
                     }
                 } catch (e) {
                     logInfo(`[account_manager] Quota summary fetch failed (non-fatal): ${e.message}`);
@@ -726,41 +815,32 @@ async function fetchQuota(accessToken) {
 }
 
 /**
- * Parse the raw retrieveUserQuotaSummary response into quota groups.
- * Mirrors AntigravityManager's toQuotaGroups() in GoogleAPIService.ts.
+ * Parse the raw retrieveUserQuotaSummary response into normalized quota groups.
+ * Preserves `disabled` flags (e.g. 5-hour bucket paused when weekly limit hits 0%)
+ * and supports both REST JSON and Connect/Protobuf-ES timestamp/fraction shapes.
  *
  * @param {object} data - Raw API response with { groups: [...] }
  * @returns {Array|undefined}
  */
 function parseQuotaGroups(data) {
-    if (!Array.isArray(data.groups) || data.groups.length === 0) {
+    if (!data || typeof data !== 'object') return undefined;
+    const raw = Array.isArray(data.groups)
+        ? data.groups
+        : (data.response && Array.isArray(data.response.groups) ? data.response.groups : null);
+    if (!raw || raw.length === 0) {
         return undefined;
     }
-
-    return data.groups.map(group => ({
-        display_name: group.displayName || '',
-        description: group.description || '',
-        buckets: Array.isArray(group.buckets)
-            ? group.buckets.map(bucket => ({
-                bucket_id: bucket.bucketId || '',
-                window: bucket.window || '',
-                remaining_fraction: typeof bucket.remainingFraction === 'number' ? bucket.remainingFraction : 0,
-                reset_time: bucket.resetTime || '',
-                display_name: bucket.displayName || '',
-                description: bucket.description || '',
-            }))
-            : [],
-    }));
+    const groups = normalizeQuotaGroups(raw);
+    return groups.length > 0 ? groups : undefined;
 }
 
 /**
  * Fetch grouped quota summary from the retrieveUserQuotaSummary API.
- * Returns quota_groups (weekly/five-hour limits per model group) or undefined on failure.
- * Mirrors AntigravityManager's GoogleAPIService.fetchQuotaSummary().
+ * Returns { groups, bankedResets } or undefined on failure.
  *
  * @param {string} accessToken
  * @param {string|undefined} projectId - Optional GCP project ID.
- * @returns {Promise<Array|undefined>}
+ * @returns {Promise<{groups: Array, bankedResets: number}|undefined>}
  */
 async function fetchQuotaSummary(accessToken, projectId) {
     const payload = projectId ? { project: projectId } : {};
@@ -771,14 +851,31 @@ async function fetchQuotaSummary(accessToken, projectId) {
 
             if (result._status >= 400) {
                 logInfo(`[account_manager] Quota summary ${result._status} from ${endpoint}`);
-                // 4xx (except 429) → stop trying; it's not a transient error
+                // 4xx (except 429 and 403-with-project) → stop trying
+                if (result._status === 403 && projectId) {
+                    const retryNoProj = await httpsPostJson(endpoint, {}, buildInternalApiHeaders(accessToken));
+                    if (retryNoProj._status < 400) {
+                        const groups = parseQuotaGroups(retryNoProj);
+                        if (groups) {
+                            return {
+                                groups,
+                                bankedResets: Array.isArray(retryNoProj.bankedResets) ? retryNoProj.bankedResets.length : 0,
+                            };
+                        }
+                    }
+                }
                 if (result._status >= 400 && result._status < 500 && result._status !== 429) {
                     return undefined;
                 }
                 continue;
             }
 
-            return parseQuotaGroups(result);
+            const groups = parseQuotaGroups(result);
+            if (!groups) return undefined;
+            return {
+                groups,
+                bankedResets: Array.isArray(result.bankedResets) ? result.bankedResets.length : 0,
+            };
         } catch (e) {
             logInfo(`[account_manager] Quota summary request failed at ${endpoint}: ${e.message}`);
         }
@@ -1440,6 +1537,10 @@ module.exports = {
     refreshAccessToken,
     fetchQuota,
     fetchProjectContext,
+    resolveAntigravityVersion,
+    buildUserAgent,
+    parseQuotaResponse,
+    parseQuotaGroups,
     ensureFreshToken,
     injectTokenIntoIde,
     logoutIde,

@@ -257,7 +257,7 @@
   },
   "quota": {
     "checking": "🔄 Überprüfe Kontingent-Status...",
-    "not_found": "❌ <b>Konto #{id} nicht gefunden</b>\n\nVerwenden Sie /accounts, um Ihre gespeicherten Konten zu sehen.",
+    "not_found": "⚠️ <b>Kontingentdaten konnten nicht abgerufen werden</b>\n\nStellen Sie sicher, dass Antigravity geöffnet ist, oder fügen Sie über /login ein Konto hinzu (/accounts).",
     "error": "❌ Fehler: {error}",
     "header": "📊 Konto- und Kontingentstatus\n",
     "plan": "📋 Plan: {plan}",
@@ -290,7 +290,22 @@
     "token_status_expiring": "🟡 Läuft bald ab  —  <b>{mins} Min.</b> übrig",
     "token_status_expired": "🔴 Abgelaufen  —  verwenden Sie /login zum Aktualisieren",
     "reset_relative": "    <i>Reset: {time}</i>",
-    "usage": "ℹ️ <b>Verwendung</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\nBeispiel: <code>/getinfo 1</code>\nVerwenden Sie /accounts, um Ihre Konto-IDs zu sehen."
+    "usage": "ℹ️ <b>Verwendung</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\nBeispiel: <code>/getinfo 1</code>\nVerwenden Sie /accounts, um Ihre Konto-IDs zu sehen.",
+    "account_not_found": "❌ <b>Konto #{id} nicht gefunden</b>\n\nVerwenden Sie /accounts, um Ihre gespeicherten Konten zu sehen.",
+    "live_title": "📊 <b>Antigravity-Kontingentstatus</b>",
+    "offline_fallback_note": "<i>ℹ️ Antigravity ist geschlossen — vom gespeicherten Konto abgerufen</i>",
+    "group_gemini": "Gemini-Modelle",
+    "group_claude_gpt": "Claude- & GPT-Modelle",
+    "window_weekly": "Wochenlimit",
+    "window_5h": "5-Stunden-Limit",
+    "window_daily": "Tageslimit",
+    "bucket_paused_weekly": "Pausiert — Wochenlimit erreicht",
+    "time_days_hours": "{days}T {hours}Std",
+    "time_hours_mins": "{hours}Std {mins}Min",
+    "time_mins": "{mins}Min",
+    "banked_resets": "🎟️ Gespeicherte Resets  —  <b>{count}</b>",
+    "updated_at": "⏱️ Aktualisiert: <code>{time}</code>",
+    "btn_refresh": "Aktualisieren"
   },
   "response_too_long": "⚠️ Antwort zu lang. Nutze /latest, um die vollständige Version zu sehen.",
   "window": {

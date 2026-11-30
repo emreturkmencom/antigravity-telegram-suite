@@ -257,7 +257,7 @@
   },
   "quota": {
     "checking": "🔄 正在检查配额状态...",
-    "not_found": "❌ <b>未找到账号 #{id}</b>\n\n发送 /accounts 查看已保存的账号。",
+    "not_found": "⚠️ <b>无法获取配额信息</b>\n\n请确保 Antigravity 正在运行，或使用 /login 添加账号后通过 /accounts 查看。",
     "error": "❌ 错误：{error}",
     "header": "📊 账号与配额状态\n",
     "plan": "📋 计划：{plan}",
@@ -290,7 +290,22 @@
     "token_status_expiring": "🟡 即将过期  —  仅剩 <b>{mins} 分钟</b>",
     "token_status_expired": "🔴 已过期  —  发送 /login 刷新凭据",
     "reset_relative": "    <i>重置时间: {time}</i>",
-    "usage": "ℹ️ <b>使用方法</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\n示例：<code>/getinfo 1</code>\n发送 /accounts可查看您的账号 ID。"
+    "usage": "ℹ️ <b>使用方法</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\n示例：<code>/getinfo 1</code>\n发送 /accounts可查看您的账号 ID。",
+    "account_not_found": "❌ <b>未找到账号 #{id}</b>\n\n发送 /accounts 查看已保存的账号。",
+    "live_title": "📊 <b>Antigravity 配额状态</b>",
+    "offline_fallback_note": "<i>ℹ️ Antigravity 未运行 — 已从保存的账号获取</i>",
+    "group_gemini": "Gemini 模型",
+    "group_claude_gpt": "Claude 与 GPT 模型",
+    "window_weekly": "每周限额",
+    "window_5h": "5 小时限额",
+    "window_daily": "每日限额",
+    "bucket_paused_weekly": "已暂停 — 已达每周限额",
+    "time_days_hours": "{days}天 {hours}小时",
+    "time_hours_mins": "{hours}小时 {mins}分钟",
+    "time_mins": "{mins}分钟",
+    "banked_resets": "🎟️ 储备重置次数  —  <b>{count}</b>",
+    "updated_at": "⏱️ 更新时间: <code>{time}</code>",
+    "btn_refresh": "刷新"
   },
   "response_too_long": "⚠️ 回复过长。使用 /latest 查看完整内容。",
   "window": {

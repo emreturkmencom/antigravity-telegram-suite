@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.9.7] - 2026-11-30
+
+### Fixed
+- **Fixed `/quota` Raw `Hesap #{id} bulunamadı` Error & Modernized Quota UI for Antigravity 2.36+**:
+  - **Live CDP Quota Extraction (`src/cdp_controller.js`)**: Replaced the legacy `ps aux` `--csrf_token` scanner (which always returned `null` on Standalone 2.29+ / 2.36+ due to `--read_host_bridge_token_from_stdin`) with direct CDP `lsClient.getUserStatus` + `lsClient.retrieveUserQuotaSummary({ forceRefresh: true, bypassCache: true })` (plus Redux `userStatus` / `modelQuotaApi` / `credits` fallback and automatic fallback to the active saved OAuth account when Antigravity is closed).
+  - **Restored Missing `Gemini Models` Group in `/accounts` & `/getinfo` (`src/account_manager.js`)**: Replaced hardcoded `FALLBACK_VERSION = '2.0.3'` with dynamic `.version` detection (`resolveAntigravityVersion()`, `2.36.0+` fallback) and `daily-cloudcode-pa` endpoint priority so Google Cloud Code's `retrieveUserQuotaSummary` returns both **`Gemini Models`** and **`Claude & GPT Models`** weekly/5-hour buckets along with `availableCredits` (AI Credits) and `bankedResets`.
+  - **Unified Quota Card & Accuracy Fixes (`src/quota_formatter.js`, `src/index.js`)**: Added localized group/window headings, `<1%` display for sub-1% non-zero remaining quota, paused `5-Hour Limit` rendering (`⏸`) when a group's `Weekly Limit` reaches `0%` (`disabled: true`) instead of misleadingly showing `100%`, strict HTML entity escaping, one-tap `🔄 Refresh` inline buttons (`quota_refresh` / `acc_info_<id>`), and effort-variant deduplication + stale `QUOTA_DISPLAY_MODELS` resilience.
+  - **7-Language Locale Key Separation (`locales/*.json`)**: Separated `quota.not_found` (sent with `parse_mode: 'HTML'`) from `quota.account_not_found` (`#{id}`) across all 7 supported languages (`en`, `tr`, `de`, `es`, `fr`, `ko`, `zh`).
+
 ## [3.9.6] - 2026-11-19
 
 ### Added

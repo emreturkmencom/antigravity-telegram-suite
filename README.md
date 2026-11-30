@@ -102,8 +102,8 @@ AUTOACCEPT_DEFAULT=true
 # Enable Telegraph artifact publishing (default: true)
 ENABLE_TELEGRAPH=true
 
-# Filter which models appear in /getinfo quota output (comma-separated, matches display names)
-QUOTA_DISPLAY_MODELS=Claude Opus 4.6,Claude Sonnet 4.6,Gemini 3.5 Flash (High),Gemini 3.5 Flash (Low),Gemini 3.5 Flash (Medium),Gemini 3.1 Pro (High),Gemini 3.1 Pro (Low)
+# Optional: filter models in fallback per-model quota output (comma-separated)
+# QUOTA_DISPLAY_MODELS=Gemini 4 Neon,Gemini 4 Carbon,Gemini 4 Hydrogen,Gemini 3.8 Flash,Claude Opus 5.5,Claude Sonnet 5.5
 
 ```
 

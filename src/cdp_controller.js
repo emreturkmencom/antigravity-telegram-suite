@@ -3647,6 +3647,7 @@ module.exports = {
     selectPermissionMode,
     stopAgent,
     getQuota,
+    getQuotaStructured,
     filterTargetsById,
     resolveTargets,
     listWindows,
@@ -4724,179 +4725,312 @@ async function stopAgent(port, specificTargetId = null) {
     return false;
 }
 
-async function getQuota(_port, t, returnRaw = false) {
-    const { exec } = require('child_process');
-    const { promisify } = require('util');
-    const https = require('https');
-    const execAsync = promisify(exec);
+async function getQuotaStructured(port) {
+    const {
+        normalizeQuotaGroups,
+        extractCreditsInfo,
+        normalizeResetTime,
+        extractRemainingFraction,
+    } = require('./quota_formatter');
 
-    try {
-        // 1. Detect Antigravity language server process and extract csrf_token + ports
-        const { stdout } = await execAsync('ps aux');
-        const psLines = stdout.split('\n');
-        let csrfToken = null;
-        let lsPid = null;
+    let userStatus = null;
+    let quotaSummaryResp = null;
+    let reduxCredits = null;
 
-        for (const line of psLines) {
-            if (!line.toLowerCase().includes('antigravity') && !line.includes('--csrf_token')) continue;
-            if (line.includes('grep')) continue;
-            const csrfMatch = line.match(/--csrf_token\s+([^\s]+)/) || line.match(/--csrf-token\s+([^\s]+)/);
-            if (csrfMatch) csrfToken = csrfMatch[1];
-            const parts = line.trim().split(/\s+/);
-            if (parts.length >= 2) lsPid = parseInt(parts[1], 10);
-            if (csrfToken) break;
+    // ── Layer 1: Live CDP evaluation via lsClient + Redux store (Standalone 2.36+ & IDE 2.6+) ──
+    if (port) {
+        try {
+            const candidates = await resolveTargets(port);
+            for (const target of candidates) {
+                let client;
+                try {
+                    client = await CDP({ target: target.webSocketDebuggerUrl });
+                    await client.Runtime.enable();
+                    const evalRes = await client.Runtime.evaluate({
+                        expression: `(async () => {
+                            const withTimeout = (promise, ms) => Promise.race([
+                                promise,
+                                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
+                            ]);
+                            const safeSerialize = (obj) => {
+                                const seen = new WeakSet();
+                                return JSON.stringify(obj, (k, v) => {
+                                    if (typeof v === 'bigint') return v.toString();
+                                    if (k === 'profilePictureUrl' || k === 'supportedMimeTypes') return undefined;
+                                    if (v && typeof v === 'object') {
+                                        if (seen.has(v)) return undefined;
+                                        seen.add(v);
+                                    }
+                                    return v;
+                                });
+                            };
+
+                            const root = document.getElementById('root') || document.body;
+                            if (!root) return null;
+                            const fk = Object.keys(root).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+                            if (!fk) return null;
+
+                            const q = [root[fk]];
+                            const visited = new Set();
+                            let store = null;
+                            let ls = null;
+                            let steps = 0;
+
+                            while (q.length && steps < 6000) {
+                                steps++;
+                                const f = q.shift();
+                                if (!f || visited.has(f)) continue;
+                                visited.add(f);
+                                const p = f.memoizedProps;
+                                if (p && p.store && typeof p.store.getState === 'function' && !store) {
+                                    store = p.store;
+                                }
+                                const val = p && p.value;
+                                const candLs = val?.core?.projectManagementService?.lsClient || val?.core?.authService?._lsClient || val?.core?.lsClient;
+                                if (candLs && !ls) {
+                                    ls = candLs;
+                                }
+                                if (store && ls) break;
+                                if (f.child) q.push(f.child);
+                                if (f.sibling) q.push(f.sibling);
+                            }
+
+                            let liveStatus = null;
+                            let liveSummary = null;
+
+                            if (ls) {
+                                const tasks = [];
+                                if (typeof ls.getUserStatus === 'function') {
+                                    tasks.push(
+                                        withTimeout(
+                                            ls.getUserStatus({ metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'en' } }),
+                                            4000
+                                        ).then(r => { liveStatus = r?.userStatus || r || null; }).catch(() => {})
+                                    );
+                                }
+                                if (typeof ls.retrieveUserQuotaSummary === 'function') {
+                                    tasks.push(
+                                        withTimeout(
+                                            ls.retrieveUserQuotaSummary({ forceRefresh: true, bypassCache: true })
+                                                .catch(() => ls.retrieveUserQuotaSummary({})),
+                                            4000
+                                        ).then(r => { liveSummary = r?.response || r || null; }).catch(() => {})
+                                    );
+                                }
+                                if (tasks.length > 0) {
+                                    await Promise.all(tasks);
+                                }
+                            }
+
+                            const st = store ? store.getState() : null;
+                            const finalUserStatus = liveStatus || st?.userStatus || null;
+                            const reduxSummary = st?.modelQuotaApi?.queries?.all?.data || null;
+                            const finalSummary = (liveSummary && Array.isArray(liveSummary.groups) && liveSummary.groups.length > 0)
+                                ? liveSummary
+                                : (reduxSummary || liveSummary);
+                            const creditsSlice = st?.credits || null;
+
+                            if (!finalUserStatus && !finalSummary) return null;
+                            return safeSerialize({
+                                userStatus: finalUserStatus,
+                                quotaSummary: finalSummary,
+                                credits: creditsSlice,
+                            });
+                        })()`,
+                        awaitPromise: true,
+                        returnByValue: true,
+                    });
+                    await client.close();
+                    client = null;
+
+                    const rawJson = evalRes?.result?.value;
+                    if (typeof rawJson === 'string' && rawJson) {
+                        const parsed = JSON.parse(rawJson);
+                        if (parsed && (parsed.userStatus || parsed.quotaSummary)) {
+                            userStatus = parsed.userStatus || null;
+                            quotaSummaryResp = parsed.quotaSummary || null;
+                            reduxCredits = parsed.credits || null;
+                            break;
+                        }
+                    }
+                } catch (evalErr) {
+                    if (client) {
+                        try { await client.close(); } catch (_) {}
+                    }
+                }
+            }
+        } catch (_) {}
+    }
+
+    // ── Layer 2: Legacy Connect-RPC fallback via language_server --csrf_token ──
+    if (!userStatus && !quotaSummaryResp) {
+        const { exec } = require('child_process');
+        const { promisify } = require('util');
+        const https = require('https');
+        const execAsync = promisify(exec);
+
+        try {
+            const { stdout } = await execAsync('ps aux');
+            const psLines = stdout.split('\n');
+            let csrfToken = null;
+            let lsPid = null;
+
+            for (const line of psLines) {
+                if (!line.toLowerCase().includes('antigravity') && !line.includes('--csrf_token') && !line.includes('--csrf-token')) continue;
+                if (line.includes('grep')) continue;
+                const csrfMatch = line.match(/--csrf_token\s+([^\s]+)/) || line.match(/--csrf-token\s+([^\s]+)/);
+                if (csrfMatch) csrfToken = csrfMatch[1];
+                const parts = line.trim().split(/\s+/);
+                if (parts.length >= 2) lsPid = parseInt(parts[1], 10);
+                if (csrfToken) break;
+            }
+
+            if (csrfToken && lsPid) {
+                let ports = [];
+                try {
+                    const { stdout: ssOut } = await execAsync(`ss -tlnp | grep "pid=${lsPid},"`);
+                    for (const l of ssOut.split('\n')) {
+                        const m = l.match(/:(\d+)\s/);
+                        if (m) { const p = parseInt(m[1], 10); if (!isNaN(p) && !ports.includes(p)) ports.push(p); }
+                    }
+                } catch (_) {
+                    try {
+                        const { stdout: lsofOut } = await execAsync(`lsof -nP -iTCP -sTCP:LISTEN -a -p ${lsPid}`);
+                        for (const l of lsofOut.split('\n')) {
+                            const m = l.match(/:(\d+)\s+\(LISTEN\)/);
+                            if (m) { const p = parseInt(m[1], 10); if (!isNaN(p) && !ports.includes(p)) ports.push(p); }
+                        }
+                    } catch (_) {}
+                }
+
+                const probeRpc = (p, protocol, rpcPath, payloadObj) => new Promise((resolve) => {
+                    const mod = protocol === 'https' ? https : http;
+                    const body = JSON.stringify(payloadObj);
+                    const req = mod.request({
+                        hostname: '127.0.0.1', port: p, path: rpcPath, method: 'POST',
+                        timeout: 3000, rejectUnauthorized: false,
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Connect-Protocol-Version': '1',
+                            'X-Codeium-Csrf-Token': csrfToken,
+                        },
+                    }, (res) => {
+                        let d = '';
+                        res.on('data', c => d += c);
+                        res.on('end', () => {
+                            if (res.statusCode >= 200 && res.statusCode < 300) {
+                                try { resolve(JSON.parse(d)); } catch (_) { resolve(null); }
+                            } else { resolve(null); }
+                        });
+                    });
+                    req.on('error', () => resolve(null));
+                    req.on('timeout', () => { req.destroy(); resolve(null); });
+                    req.write(body);
+                    req.end();
+                });
+
+                const STATUS_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
+                const SUMMARY_PATH = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
+                const statusPayload = { metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'en' } };
+
+                for (const p of ports) {
+                    for (const proto of ['https', 'http']) {
+                        const stData = await probeRpc(p, proto, STATUS_PATH, statusPayload);
+                        if (stData) {
+                            userStatus = stData.userStatus || stData;
+                            const sumData = await probeRpc(p, proto, SUMMARY_PATH, { forceRefresh: true, bypassCache: true })
+                                || await probeRpc(p, proto, SUMMARY_PATH, {});
+                            if (sumData) {
+                                quotaSummaryResp = sumData.response || sumData;
+                            }
+                            break;
+                        }
+                    }
+                    if (userStatus) break;
+                }
+            }
+        } catch (_) {}
+    }
+
+    if (!userStatus && !quotaSummaryResp) {
+        return null;
+    }
+
+    // ── Normalize into unified account + quotaData shape ──
+    const account = {
+        name: userStatus?.name || userStatus?.email || '',
+        email: userStatus?.email || '',
+    };
+
+    const userTier = userStatus?.userTier;
+    const subscriptionTier = userTier?.name
+        || userStatus?.planStatus?.planInfo?.planName
+        || '';
+
+    const aiCredits = extractCreditsInfo(userTier?.availableCredits, reduxCredits);
+    const quotaGroups = normalizeQuotaGroups(quotaSummaryResp?.groups);
+    const bankedResets = Array.isArray(quotaSummaryResp?.bankedResets)
+        ? quotaSummaryResp.bankedResets.length
+        : 0;
+
+    const models = {};
+    const configs = userStatus?.cascadeModelConfigData?.clientModelConfigs;
+    if (Array.isArray(configs)) {
+        for (const m of configs) {
+            if (!m || m.disabled) continue;
+            const rawId = String(m.modelId || m.modelOrAlias?.model || m.label || 'unknown');
+            const label = m.label || rawId;
+            if (m.quotaInfo) {
+                models[rawId] = {
+                    quotaInfo: {
+                        remainingFraction: extractRemainingFraction(m.quotaInfo),
+                        resetTime: normalizeResetTime(m.quotaInfo.resetTime),
+                    },
+                    displayName: label,
+                    recommended: Boolean(m.isRecommended),
+                    unlimited: false,
+                };
+            } else {
+                models[rawId] = {
+                    quotaInfo: null,
+                    displayName: label,
+                    recommended: Boolean(m.isRecommended),
+                    unlimited: true,
+                };
+            }
         }
+    }
 
-        if (!csrfToken || !lsPid) {
-            console.log('[Quota] Language server not found');
+    const quotaData = {
+        subscription_tier: subscriptionTier || undefined,
+        ai_credits: aiCredits,
+        quota_groups: quotaGroups,
+        banked_resets: bankedResets,
+        models,
+    };
+
+    return {
+        account,
+        quotaData,
+        userStatus,
+        quotaSummary: quotaSummaryResp,
+    };
+}
+
+async function getQuota(port, t, returnRaw = false) {
+    try {
+        const structured = await getQuotaStructured(port);
+        if (!structured) {
             return null;
         }
-        console.log(`[Quota] LS found: PID=${lsPid}, token=${csrfToken.substring(0, 8)}...`);
-
-        // 2. Discover ports the language server is listening on
-        let ports = [];
-        try {
-            const { stdout: ssOut } = await execAsync(`ss -tlnp | grep "pid=${lsPid},"`);
-            for (const l of ssOut.split('\n')) {
-                const m = l.match(/:(\d+)\s/);
-                if (m) { const p = parseInt(m[1], 10); if (!isNaN(p) && !ports.includes(p)) ports.push(p); }
-            }
-        } catch(e) {
-            try {
-                const { stdout: lsofOut } = await execAsync(`lsof -nP -iTCP -sTCP:LISTEN -a -p ${lsPid}`);
-                for (const l of lsofOut.split('\n')) {
-                    const m = l.match(/:(\d+)\s+\(LISTEN\)/);
-                    if (m) { const p = parseInt(m[1], 10); if (!isNaN(p) && !ports.includes(p)) ports.push(p); }
-                }
-            } catch(e2) {}
+        if (returnRaw) {
+            return structured;
         }
-
-        if (ports.length === 0) { console.log('[Quota] LS port not found'); return null; }
-        console.log(`[Quota] Portlar: ${ports.join(', ')}`);
-
-        // 3. Probe ports with Connect RPC GetUserStatus
-        const RPC_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
-        const body = JSON.stringify({ metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'en' } });
-
-        function probePort(p, protocol) {
-            return new Promise((resolve) => {
-                const mod = protocol === 'https' ? https : http;
-                const req = mod.request({
-                    hostname: '127.0.0.1', port: p, path: RPC_PATH, method: 'POST',
-                    timeout: 3000, rejectUnauthorized: false,
-                    headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'X-Codeium-Csrf-Token': csrfToken }
-                }, (res) => {
-                    let d = '';
-                    res.on('data', c => d += c);
-                    res.on('end', () => {
-                        if (res.statusCode >= 200 && res.statusCode < 300) {
-                            try { resolve(JSON.parse(d)); } catch(e) { resolve(null); }
-                        } else { resolve(null); }
-                    });
-                });
-                req.on('error', () => resolve(null));
-                req.on('timeout', () => { req.destroy(); resolve(null); });
-                req.write(body);
-                req.end();
-            });
-        }
-
-        let apiData = null;
-        for (const p of ports) {
-            apiData = await probePort(p, 'https');
-            if (apiData) break;
-            apiData = await probePort(p, 'http');
-            if (apiData) break;
-        }
-
-        if (!apiData) { console.log('[Quota] No Connect RPC response'); return null; }
-        console.log('[Quota] API response received');
-        if (returnRaw) return apiData;
-
-        // 4. Format the response
-        const userStatus = apiData.userStatus || apiData;
-        const result = [];
-
-        result.push(t ? t('quota.header') : '📊 Hesap ve Kota Bilgisi\n');
-        if (userStatus.email) result.push(`👤 ${userStatus.email}`);
-
-        // AI Credits from userTier.availableCredits
-        const userTier = userStatus.userTier;
-        if (userTier) {
-            if (userTier.name) result.push(t ? t('quota.plan', { plan: userTier.name }) : `📋 Plan: ${userTier.name}`);
-            const credits = userTier.availableCredits;
-            if (Array.isArray(credits) && credits.length > 0) {
-                const c = credits[0];
-                const amount = parseInt(c.creditAmount, 10);
-                if (!isNaN(amount)) {
-                    result.push(`💰 AI Credits: ${amount.toLocaleString()}`);
-                }
-            }
-        }
-
-        // Prompt Credits
-        const planStatus = userStatus.planStatus;
-        if (planStatus && typeof planStatus.availablePromptCredits === 'number') {
-            const availStr = planStatus.availablePromptCredits.toLocaleString();
-            const monthlyStr = planStatus.planInfo?.monthlyPromptCredits ? ` / ${planStatus.planInfo.monthlyPromptCredits.toLocaleString()}` : '';
-            result.push(t ? t('quota.prompt_credits', { available: availStr, monthly: monthlyStr }) : `📊 Prompt Credits: ${availStr}${monthlyStr}`);
-        }
-
-        const configs = userStatus.cascadeModelConfigData?.clientModelConfigs;
-        if (Array.isArray(configs) && configs.length > 0) {
-            result.push('');
-            result.push(t ? t('quota.model_quota') : '⏱️ Model Kota Durumu:');
-
-            // Sort models: Gemini > Claude > others
-            const priority = (label) => {
-                if (label.includes('Gemini')) return 0;
-                if (label.includes('Claude')) return 1;
-                return 2;
-            };
-            const sorted = [...configs].sort((a, b) => priority(a.label || '') - priority(b.label || ''));
-
-            for (const m of sorted) {
-                const modelId = m.modelOrAlias?.model || 'unknown';
-                const label = m.label || modelId;
-                // Skip autocomplete models and GPT-OSS
-                if (modelId.toLowerCase().includes('autocomplete') || modelId.toLowerCase().includes('inline')) continue;
-                if (modelId.includes('GPT_OSS') || label.includes('GPT-OSS') || label.includes('GPT OSS')) continue;
-                // Skip redundant Medium/Low tiers to keep the list clean
-                if (label.includes('(Medium)') || label.includes('(Low)')) continue;
-
-                let line = `🤖 ${label}`;
-                if (m.quotaInfo) {
-                    const rem = m.quotaInfo.remainingFraction;
-                    if (rem !== undefined) {
-                        const pct = Math.round(rem * 100);
-                        const bars = Math.round(rem * 8);
-                        const filled = '█'.repeat(bars);
-                        const empty = '▒'.repeat(8 - bars);
-                        let icon = '🟢';
-                        if (pct < 50) icon = '🟡';
-                        if (pct < 15) icon = '🔴';
-                        line += t ? t('quota.remaining_pct', { pct: pct, icon: icon, filled: filled, empty: empty }) : ` ${icon} ${filled}${empty} ${pct}% remaining`;
-                    }
-                    if (m.quotaInfo.resetTime) {
-                        try {
-                            const rt = new Date(m.quotaInfo.resetTime);
-                            const diff = rt - new Date();
-                            if (diff > 0) {
-                                const hrs = Math.floor(diff / 3600000);
-                                const mins = Math.floor((diff % 3600000) / 60000);
-                                line += t ? t('quota.reset_time', { hours: hrs, mins: mins }) : ` ⏳ ${hrs}sa ${mins}dk`;
-                            }
-                        } catch(e) {}
-                    }
-                    if (rem === 0) line += t ? t('quota.empty') : ' ⛔ EXHAUSTED';
-                }
-                result.push(line);
-            }
-        }
-
-        return result.length > 0 ? result.join('\n') : null;
-    } catch(e) {
-        console.error('[Quota] Hata:', e.message);
+        const { formatQuotaCardHtml } = require('./quota_formatter');
+        const translate = typeof t === 'function' ? t : (k) => k;
+        return formatQuotaCardHtml(structured.account, structured.quotaData, translate, { source: 'live' });
+    } catch (e) {
+        console.error('[Quota] Error:', e.message);
         return null;
     }
 }

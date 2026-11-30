@@ -257,7 +257,7 @@
   },
   "quota": {
     "checking": "🔄 Vérification du quota...",
-    "not_found": "❌ <b>Compte #{id} introuvable</b>\n\nUtilisez /accounts pour voir vos comptes enregistrés.",
+    "not_found": "⚠️ <b>Impossible de récupérer les informations de quota</b>\n\nAssurez-vous qu’Antigravity est ouvert ou ajoutez un compte via /login et consultez /accounts.",
     "error": "❌ Erreur : {error}",
     "header": "📊 Statut du compte et des quotas\n",
     "plan": "📋 Forfait : {plan}",
@@ -290,7 +290,22 @@
     "token_status_expiring": "🟡 Expire bientôt  —  il reste <b>{mins} min</b>",
     "token_status_expired": "🔴 Expiré  —  utilisez /login pour actualiser",
     "reset_relative": "    <i>réinitialisation : {time}</i>",
-    "usage": "ℹ️ <b>Utilisation</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\nExemple : <code>/getinfo 1</code>\nUtilisez /accounts pour voir vos identifiants de compte."
+    "usage": "ℹ️ <b>Utilisation</b>\n━━━━━━━━━━━━━━━━━━━━━━\n<code>/getinfo &lt;id&gt;</code>\n\nExemple : <code>/getinfo 1</code>\nUtilisez /accounts pour voir vos identifiants de compte.",
+    "account_not_found": "❌ <b>Compte #{id} introuvable</b>\n\nUtilisez /accounts pour voir vos comptes enregistrés.",
+    "live_title": "📊 <b>État du Quota Antigravity</b>",
+    "offline_fallback_note": "<i>ℹ️ Antigravity est fermé — récupéré depuis le compte enregistré</i>",
+    "group_gemini": "Modèles Gemini",
+    "group_claude_gpt": "Modèles Claude et GPT",
+    "window_weekly": "Limite Hebdomadaire",
+    "window_5h": "Limite de 5 Heures",
+    "window_daily": "Limite Quotidienne",
+    "bucket_paused_weekly": "En pause — limite hebdomadaire atteinte",
+    "time_days_hours": "{days}j {hours}h",
+    "time_hours_mins": "{hours}h {mins}m",
+    "time_mins": "{mins}m",
+    "banked_resets": "🎟️ Réinitialisations en réserve  —  <b>{count}</b>",
+    "updated_at": "⏱️ Mis à jour : <code>{time}</code>",
+    "btn_refresh": "Actualiser"
   },
   "response_too_long": "⚠️ Réponse trop longue. Utilisez /latest pour voir la version complète.",
   "window": {

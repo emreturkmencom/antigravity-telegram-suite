@@ -11,7 +11,8 @@ const { config, isIDERunning, killIDE, cleanLockFile, launchIDE, getLastWorkspac
 
 // Initialize sleep prevention on macOS if enabled in .env
 initCaffeinate();
-const { isAgentWorking, getFullLatestResponse, snapshotChatState, captureAgentScreenshot, captureFullIDEScreenshot, waitForAgentResponse, sendViaCDP, clickArtifactButton, triggerNewChat, triggerModelMenu, getAvailableModels, selectModel, getCurrentModel, getCurrentPermissionMode, selectPermissionMode, stopAgent, getQuota, listWindows, setPreferredWindow, getPreferredWindow, getPreferredTargetId, getCachedWindows, closeWindow, closeAllEditors, listAgentThreads, switchAgentThread, renameAgentThread, setAgentThreadPinned, getActiveThreadId, getActiveThreadInfo, setActiveWorkspace, switchStandaloneWorkspace, listStandaloneWorkspaces, getLastResolvedThreadId, setLastResolvedThreadId, setOnThreadResolved } = require('./cdp_controller');
+const { isAgentWorking, getFullLatestResponse, snapshotChatState, captureAgentScreenshot, captureFullIDEScreenshot, waitForAgentResponse, sendViaCDP, clickArtifactButton, triggerNewChat, triggerModelMenu, getAvailableModels, selectModel, getCurrentModel, getCurrentPermissionMode, selectPermissionMode, stopAgent, getQuota, getQuotaStructured, listWindows, setPreferredWindow, getPreferredWindow, getPreferredTargetId, getCachedWindows, closeWindow, closeAllEditors, listAgentThreads, switchAgentThread, renameAgentThread, setAgentThreadPinned, getActiveThreadId, getActiveThreadInfo, setActiveWorkspace, switchStandaloneWorkspace, listStandaloneWorkspaces, getLastResolvedThreadId, setLastResolvedThreadId, setOnThreadResolved } = require('./cdp_controller');
+const { formatQuotaCardHtml } = require('./quota_formatter');
 const autoaccept = require('./autoaccept');
 const updater = require('./updater');
 const TaskWatcher = require('./task_watcher');
@@ -1385,17 +1386,102 @@ const handleScreenshot = async (ctx) => {
 bot.command('screenshot', handleScreenshot);
 bot.hears(/^📸/i, handleScreenshot);
 
+async function buildQuotaView() {
+    const accounts = accountManager.loadAccounts();
+    const savedEntries = Object.entries(accounts)
+        .filter(([k, v]) => !k.startsWith('__') && v && typeof v === 'object' && v.numericId)
+        .map(([, v]) => v)
+        .sort((a, b) => a.numericId - b.numericId);
+
+    // 1. Primary: Live Antigravity CDP (Standalone 2.36+ / IDE 2.6+ lsClient + Redux)
+    const live = await getQuotaStructured(CDP_PORT);
+    if (live && (live.account?.email || (live.quotaData?.quota_groups && live.quotaData.quota_groups.length > 0))) {
+        const accPayload = { ...live.account };
+        if (accPayload.email) {
+            const matched = savedEntries.find(
+                a => a.email && a.email.toLowerCase() === accPayload.email.toLowerCase()
+            );
+            if (matched) {
+                accPayload.numericId = matched.numericId;
+                const key = accounts[String(matched.numericId)] ? String(matched.numericId) : null;
+                if (key) {
+                    accounts[key].quota = live.quotaData;
+                    accountManager.saveAccounts(accounts);
+                }
+            }
+        }
+
+        const html = formatQuotaCardHtml(accPayload, live.quotaData, t, {
+            source: 'live',
+            showTokenStatus: false,
+        });
+        const btnRow = [Markup.button.callback('🔄 ' + t('quota.btn_refresh'), 'quota_refresh')];
+        if (savedEntries.length > 0) {
+            btnRow.push(Markup.button.callback('🔐 ' + t('accounts.title'), 'acc_refresh'));
+        }
+        return { html, keyboard: Markup.inlineKeyboard([btnRow]) };
+    }
+
+    // 2. Fallback when Antigravity is closed: query active saved OAuth account
+    if (savedEntries.length > 0) {
+        let fallbackAcc = accounts.__activeId
+            ? accountManager.findAccount(accounts, accounts.__activeId)
+            : null;
+        if (!fallbackAcc) fallbackAcc = savedEntries[0];
+
+        try {
+            const { account: fresh, refreshed } = await accountManager.ensureFreshToken(fallbackAcc);
+            const accKey = String(fresh.numericId);
+            if (refreshed && accounts[accKey]) {
+                accounts[accKey] = fresh;
+                accountManager.saveAccounts(accounts);
+            }
+            const quotaData = await accountManager.fetchQuota(fresh.token.access_token);
+            if (accounts[accKey]) {
+                accounts[accKey].quota = quotaData;
+                accountManager.saveAccounts(accounts);
+            }
+            const html = formatQuotaCardHtml(fresh, quotaData, t, { source: 'offline_fallback' });
+            const keyboard = Markup.inlineKeyboard([[
+                Markup.button.callback('🔄 ' + t('quota.btn_refresh'), 'quota_refresh'),
+                Markup.button.callback('🔐 ' + t('accounts.title'), 'acc_refresh'),
+            ]]);
+            return { html, keyboard };
+        } catch (fallbackErr) {
+            console.warn('[/quota] Saved account fallback failed:', fallbackErr.message);
+        }
+    }
+
+    return null;
+}
+
 bot.command('quota', async (ctx) => {
     try {
         setReaction(ctx, REACTION.THINKING);
-        const quotaInfo = await getQuota(CDP_PORT, t);
-        if (quotaInfo) {
-            ctx.reply(quotaInfo);
+        const view = await buildQuotaView();
+        setReaction(ctx, null);
+        if (view) {
+            await ctx.reply(view.html, { parse_mode: 'HTML', ...view.keyboard });
         } else {
-            ctx.reply(t('quota.not_found'));
+            await ctx.reply(t('quota.not_found'), { parse_mode: 'HTML' });
         }
     } catch (err) {
-        ctx.reply(t('quota.error', { error: err.message }));
+        setReaction(ctx, null);
+        await ctx.reply(t('quota.error', { error: err.message }));
+    }
+});
+
+bot.action('quota_refresh', async (ctx) => {
+    await ctx.answerCbQuery(t('quota.checking')).catch(() => {});
+    try {
+        const view = await buildQuotaView();
+        if (view) {
+            await ctx.editMessageText(view.html, { parse_mode: 'HTML', ...view.keyboard }).catch(() => {});
+        } else {
+            await ctx.editMessageText(t('quota.not_found'), { parse_mode: 'HTML' }).catch(() => {});
+        }
+    } catch (err) {
+        await ctx.editMessageText(t('quota.error', { error: err.message })).catch(() => {});
     }
 });
 
@@ -5765,185 +5851,7 @@ async function init() {
  * @returns {string} Telegram HTML.
  */
 function formatQuotaHtml(account, quotaData) {
-    const L = [];
-
-    // ── Header ──
-    L.push(t('quota.info_title'));
-    L.push('━'.repeat(22));
-    L.push(t('quota.user', { name: account.name || account.email }));
-    L.push(t('quota.email', { email: account.email }));
-    L.push(t('quota.id', { id: account.numericId }));
-
-    const tier = (quotaData.subscription_tier || quotaData._tier || '').replace(/_/g, ' ').trim();
-    if (tier) {
-        L.push(t('quota.tier', { tier }));
-    }
-    if (quotaData.ai_credits) {
-        L.push(t('quota.credits', { credits: quotaData.ai_credits.credits.toLocaleString() }));
-    }
-
-    // ── Detailed Quota Groups ──
-    const groups = quotaData.quota_groups || [];
-    const models = quotaData.models || {};
-    const quotaFilterRaw = (process.env.QUOTA_DISPLAY_MODELS || '').trim();
-    const quotaFilter = quotaFilterRaw
-        ? quotaFilterRaw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
-        : [];
-
-    const matchesFilter = (modelId, info) => {
-        if (quotaFilter.length === 0) {
-            return true;
-        }
-        const displayName = (info.displayName || modelId).toLowerCase();
-        return quotaFilter.some(term => displayName.includes(term));
-    };
-
-    const trackedModels = Object.entries(models)
-        .filter(([name, info]) => /^(gemini|claude|gpt|image|imagen)/i.test(name) && matchesFilter(name, info))
-        .sort(([a], [b]) => {
-            // Recommended first, then alphabetical
-            const aRec = models[a].recommended ? 0 : 1;
-            const bRec = models[b].recommended ? 0 : 1;
-            if (aRec !== bRec) {
-                return aRec - bRec;
-            }
-            return a.localeCompare(b);
-        });
-
-    if (groups.length > 0) {
-        // Helper to format ISO resetTime string to a relative string (e.g., '2d 9h' or '3h 8m')
-        const formatRelativeTime = (isoString) => {
-            if (!isoString) return '';
-            const diffMs = new Date(isoString) - Date.now();
-            if (diffMs <= 0) return 'now';
-
-            const diffSecs = Math.floor(diffMs / 1000);
-            const diffMins = Math.floor(diffSecs / 60);
-            const diffHours = Math.floor(diffMins / 60);
-            const diffDays = Math.floor(diffHours / 24);
-
-            if (diffDays > 0) {
-                const remainingHours = diffHours % 24;
-                return `${diffDays}d ${remainingHours}h`;
-            }
-            if (diffHours > 0) {
-                const remainingMins = diffMins % 60;
-                return `${diffHours}h ${remainingMins}m`;
-            }
-            return `${diffMins}m`;
-        };
-
-        L.push('');
-        L.push(t('quota.detailed_quota_title'));
-        L.push('━'.repeat(22));
-
-        for (const group of groups) {
-            L.push(`<b>${group.display_name}</b>`);
-            if (group.description) {
-                L.push(`<i>${group.description}</i>`);
-            }
-
-            for (const bucket of group.buckets) {
-                const pct = Math.round(bucket.remaining_fraction * 100);
-                const resetStr = formatRelativeTime(bucket.reset_time);
-
-                L.push(`  • <b>${bucket.display_name || bucket.bucket_id}</b>`);
-
-                // 8-segment bar: █ = filled, ░ = empty
-                const filled = Math.round(bucket.remaining_fraction * 8);
-                const bar = '█'.repeat(filled) + '░'.repeat(8 - filled);
-
-                L.push(`    <code>${bar}</code>  <b>${pct}%</b>`);
-                if (resetStr) {
-                    L.push(t('quota.reset_relative', { time: resetStr }));
-                }
-            }
-        }
-    } else if (trackedModels.length > 0) {
-        L.push('');
-        L.push(t('quota.model_quota_title'));
-        L.push('━'.repeat(22));
-
-        for (const [modelId, info] of trackedModels) {
-            const displayName = info.displayName || modelId;
-            const star = info.recommended ? ' ⭐' : '';
-            const isUnlimited = info.unlimited === true || info.quotaInfo === null;
-
-            if (isUnlimited) {
-                // Pro / unlimited tier — no quota cap, show infinity
-                L.push(t('quota.unlimited'));
-                L.push(t('quota.unlimited_model', { model: displayName, star }));
-            } else {
-                // Metered model — show progress bar
-                const remaining = info.quotaInfo?.remainingFraction != null
-                    ? info.quotaInfo.remainingFraction
-                    : (info.percentage != null ? info.percentage / 100 : 0);
-                const pct = Math.round(remaining * 100);
-
-                // 8-segment bar: █ = filled, ░ = empty
-                const filled = Math.round(remaining * 8);
-                const bar = '█'.repeat(filled) + '░'.repeat(8 - filled);
-
-                // Color-coded percentage label
-                const pctLabel = pct >= 50
-                    ? `<b>${pct}%</b>`
-                    : (pct >= 20 ? `${pct}%` : `<i>${pct}%</i>`);
-
-                L.push(`<code>${bar}</code>  ${pctLabel}`);
-                L.push(`  ↳ ${displayName}${star}`);
-
-                const resetTime = info.quotaInfo?.resetTime;
-                if (resetTime) {
-                    const reset = new Date(resetTime);
-                    const resetStr = reset.toLocaleString('en-US', {
-                        month: 'short', day: 'numeric',
-                        hour: '2-digit', minute: '2-digit',
-                        timeZone: 'UTC', timeZoneName: 'short',
-                    });
-                    L.push(t('quota.reset_timestamp', { resetStr }));
-                }
-            }
-        }
-    } else if (quotaData._unlimited) {
-        // Consumer/non-enterprise account — no per-model quota limits
-        L.push('');
-        L.push(t('quota.model_access_title'));
-        L.push('━'.repeat(22));
-        L.push(t('quota.unlimited'));
-        L.push(t('quota.unlimited_desc'));
-    } else {
-        L.push('');
-        L.push(t('quota.no_data'));
-    }
-
-    // ── Token status ──
-    // Access tokens expire every ~60 min, but a refresh_token makes the account
-    // effectively unlimited — ensureFreshToken() auto-refreshes before every operation.
-    const hasRefreshToken = !!(account.token?.refresh_token);
-    const now = Math.floor(Date.now() / 1000);
-    const expiresAt = account.token?.expiry_timestamp || 0;
-
-    let tokenStatus;
-    if (hasRefreshToken) {
-        // Account is permanently active — access token auto-refreshes
-        tokenStatus = t('quota.token_status_active');
-    } else if (expiresAt === 0) {
-        tokenStatus = t('quota.token_status_unknown');
-    } else {
-        // No refresh token; access token only — show countdown
-        const minsLeft = Math.max(0, Math.round((expiresAt - now) / 60));
-        tokenStatus = minsLeft > 30
-            ? t('quota.token_status_valid', { mins: minsLeft })
-            : (minsLeft > 5
-                ? t('quota.token_status_expiring', { mins: minsLeft })
-                : t('quota.token_status_expired'));
-    }
-
-    L.push('');
-    L.push('━'.repeat(22));
-    L.push(`🔑 ${tokenStatus}`);
-
-    return L.join('\n');
+    return formatQuotaCardHtml(account, quotaData, t, { source: 'account' });
 }
 
 /**
@@ -6429,33 +6337,42 @@ bot.action(/^acc_switch_(\d+)$/, async (ctx) => {
 // View quota via button
 bot.action(/^acc_info_(\d+)$/, async (ctx) => {
     const id = ctx.match[1];
-    await ctx.answerCbQuery(`Loading quota for #${id}...`);
+    await ctx.answerCbQuery(t('quota.checking')).catch(() => {});
 
     const accounts = accountManager.loadAccounts();
     const account = accountManager.findAccount(accounts, id);
     if (!account) {
-        return ctx.editMessageText(t('quota.not_found', { id }), { parse_mode: 'HTML' }).catch(() => {});
+        return ctx.editMessageText(t('quota.account_not_found', { id }), { parse_mode: 'HTML' }).catch(() => {});
     }
 
     await ctx.editMessageText(t('quota.fetching', { id: account.numericId }), { parse_mode: 'HTML' }).catch(() => {});
 
+    const actionButtons = Markup.inlineKeyboard([
+        [
+            Markup.button.callback('🔄 ' + t('quota.btn_refresh'), `acc_info_${account.numericId}`),
+            Markup.button.callback('◀️ ' + (t('accounts.btn_back') || 'Back to Accounts'), 'acc_refresh'),
+        ],
+    ]);
+
     try {
         const { account: fresh, refreshed } = await accountManager.ensureFreshToken(account);
-        if (refreshed) { accounts[id] = fresh; accountManager.saveAccounts(accounts); }
+        const accKey = accounts[id] ? id : String(fresh.numericId);
+        if (refreshed) {
+            accounts[accKey] = fresh;
+            accountManager.saveAccounts(accounts);
+        }
 
         const quota = await accountManager.fetchQuota(fresh.token.access_token);
-        accounts[id].quota = quota;
+        accounts[accKey].quota = quota;
         accountManager.saveAccounts(accounts);
 
-        const text = formatQuotaHtml(account, quota);
-
-        const backBtn = Markup.inlineKeyboard([
+        const text = formatQuotaHtml(fresh, quota);
+        await ctx.editMessageText(text, { parse_mode: 'HTML', ...actionButtons }).catch(() => {});
+    } catch (e) {
+        const backOnly = Markup.inlineKeyboard([
             [Markup.button.callback('◀️ ' + (t('accounts.btn_back') || 'Back to Accounts'), 'acc_refresh')],
         ]);
-
-        await ctx.editMessageText(text, { parse_mode: 'HTML', ...backBtn }).catch(() => {});
-    } catch (e) {
-        await ctx.editMessageText(`❌ <code>${escHtml(e.message)}</code>`, { parse_mode: 'HTML' }).catch(() => {});
+        await ctx.editMessageText(t('quota.fetch_failed', { error: escHtml(e.message) }), { parse_mode: 'HTML', ...backOnly }).catch(() => {});
     }
 });
 
@@ -6467,7 +6384,7 @@ bot.action(/^acc_del_(\d+)$/, async (ctx) => {
     const accounts = accountManager.loadAccounts();
     const account = accountManager.findAccount(accounts, id);
     if (!account) {
-        return ctx.editMessageText(t('quota.not_found', { id }), { parse_mode: 'HTML' }).catch(() => {});
+        return ctx.editMessageText(t('quota.account_not_found', { id }), { parse_mode: 'HTML' }).catch(() => {});
     }
 
     const confirmKeyboard = Markup.inlineKeyboard([
@@ -6701,16 +6618,19 @@ bot.command('getinfo', async (ctx) => {
     const idArg = parts[1] ? parts[1].replace(/^#/, '').trim() : null;
 
     const accounts = accountManager.loadAccounts();
-    const allAccounts = Object.values(accounts).filter(a => a && typeof a === 'object').sort((a, b) => a.numericId - b.numericId);
+    const allAccounts = Object.entries(accounts)
+        .filter(([k, v]) => !k.startsWith('__') && v && typeof v === 'object' && v.numericId)
+        .map(([, v]) => v)
+        .sort((a, b) => a.numericId - b.numericId);
 
     if (allAccounts.length === 0) {
         return ctx.reply(t('quota.no_accounts'), { parse_mode: 'HTML' });
     }
 
-    // Default to account #1 if no ID given
+    // Default to active account (or first saved account) if no ID given
     let account;
     if (!idArg) {
-        account = allAccounts[0];
+        account = (accounts.__activeId && accountManager.findAccount(accounts, accounts.__activeId)) || allAccounts[0];
     } else if (isNaN(Number(idArg))) {
         return ctx.reply(t('quota.usage'), { parse_mode: 'HTML' });
     } else {
@@ -6718,7 +6638,7 @@ bot.command('getinfo', async (ctx) => {
     }
 
     if (!account) {
-        return ctx.reply(t('quota.not_found', { id: idArg }), { parse_mode: 'HTML' });
+        return ctx.reply(t('quota.account_not_found', { id: idArg }), { parse_mode: 'HTML' });
     }
 
     setReaction(ctx, REACTION.THINKING);
@@ -6744,11 +6664,17 @@ bot.command('getinfo', async (ctx) => {
         }
 
         const html = formatQuotaHtml(account, quotaData);
+        const keyboard = Markup.inlineKeyboard([
+            [
+                Markup.button.callback('🔄 ' + t('quota.btn_refresh'), `acc_info_${account.numericId}`),
+                Markup.button.callback('🔐 ' + t('accounts.title'), 'acc_refresh'),
+            ],
+        ]);
 
         await ctx.telegram.editMessageText(
             ctx.chat.id, loadingMsg.message_id, undefined,
             html,
-            { parse_mode: 'HTML' }
+            { parse_mode: 'HTML', ...keyboard }
         );
         setReaction(ctx, REACTION.SUCCESS);
 
@@ -6757,7 +6683,7 @@ bot.command('getinfo', async (ctx) => {
         setReaction(ctx, null);
         await ctx.telegram.editMessageText(
             ctx.chat.id, loadingMsg.message_id, undefined,
-            t('quota.fetch_failed', { error: e.message }),
+            t('quota.fetch_failed', { error: escHtml(e.message) }),
             { parse_mode: 'HTML' }
         ).catch(() => {});
     }
@@ -6787,14 +6713,7 @@ bot.command('delacc', async (ctx) => {
     const account = accountManager.findAccount(accounts, idArg);
 
     if (!account) {
-        return ctx.reply(
-            [
-                `❌ <b>Account #${idArg} not found</b>`,
-                '',
-                'Use /accounts to see your saved accounts.',
-            ].join('\n'),
-            { parse_mode: 'HTML' }
-        );
+        return ctx.reply(t('quota.account_not_found', { id: idArg }), { parse_mode: 'HTML' });
     }
 
     // Ask for confirmation before deleting
