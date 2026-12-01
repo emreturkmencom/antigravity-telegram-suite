@@ -679,6 +679,7 @@ async function runTests() {
 
         let fakeNow = 1000;
         const children = [];
+        const forkOptions = [];
         const scheduledDelays = [];
         let pendingSpawn = null;
         const sentAlerts = [];
@@ -693,7 +694,8 @@ async function runTests() {
         try {
             const mgr = startWorkOrders(mockBot, [123], {
                 now: () => fakeNow,
-                forkFn: () => {
+                forkFn: (_file, _args, opts) => {
+                    forkOptions.push(opts);
                     const ch = new EventEmitter();
                     ch.connected = true;
                     ch.send = () => {};
@@ -706,6 +708,8 @@ async function runTests() {
                     pendingSpawn = fn;
                 },
             });
+
+            assert.strictEqual(forkOptions[0].windowsHide, true, 'Runner must be forked with windowsHide so no console window opens on Windows');
 
             const flushed = [];
             mgr.setMessageProcessor(async (item) => { flushed.push(item.query); });
