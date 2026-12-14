@@ -76,6 +76,9 @@ function startWorkOrders(bot, chatIds, options = {}) {
         const backend = getBackend();
         const spawnedAt = now();
         child = forkFn(path.join(__dirname, 'runner.js'), [], {
+            // Under PM2 the bot has no console, so on Windows the forked runner
+            // would otherwise get its own visible console window.
+            windowsHide: true,
             env: {
                 ...process.env,
                 ANTIGRAVITY_PREFERRED_APP: process.env.WORK_ORDERS_UI_DRIVER || (backend === 'ide' ? 'ide' : 'agent'),
