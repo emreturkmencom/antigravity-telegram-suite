@@ -196,6 +196,7 @@ class TaskWatcher {
 
             // Parse all new entries
             let hasUserInput = false;
+            let hasAskQuestion = false;
             const modelResponses = [];
             const modelFeedbackRequests = [];
 
@@ -217,10 +218,17 @@ class TaskWatcher {
                     if (
                         parsed.source === 'MODEL' &&
                         parsed.type === 'PLANNER_RESPONSE' &&
-                        parsed.content &&
                         parsed.status === 'DONE'
                     ) {
-                        modelResponses.push(parsed.content);
+                        if (parsed.content) {
+                            modelResponses.push(parsed.content);
+                        }
+                        if (
+                            Array.isArray(parsed.tool_calls) &&
+                            parsed.tool_calls.some(tc => tc && tc.name === 'ask_question')
+                        ) {
+                            hasAskQuestion = true;
+                        }
                     }
 
                     if (
@@ -243,9 +251,16 @@ class TaskWatcher {
                 return;
             }
 
-            // If we have feedback requests, prioritize those (they include Proceed/Cancel buttons)
-            // Skip plain proactive if feedback is also present in the same batch
-            if (modelFeedbackRequests.length > 0) {
+            // If we have an interactive ask_question or feedback request, prioritize those
+            if (hasAskQuestion) {
+                const preludeText = modelResponses.length > 0 ? modelResponses[modelResponses.length - 1] : '';
+                console.log(`[TaskWatcher] 📬 Interactive ask_question detected, conv: ${conversationId.substring(0, 8)}`);
+                this.onNotification({
+                    conversationId,
+                    text: preludeText,
+                    type: 'agent_proactive_question'
+                });
+            } else if (modelFeedbackRequests.length > 0) {
                 const feedbackText = modelFeedbackRequests[modelFeedbackRequests.length - 1];
                 console.log(`[TaskWatcher] 📬 Feedback request detected, conv: ${conversationId.substring(0, 8)}`);
                 this.onNotification({

@@ -480,9 +480,19 @@
   "interactive_modal": {
     "default_header": "L'agent attend une approbation / une réponse :",
     "options_prompt": "_(Vous pouvez sélectionner l'un des boutons ci-dessous ou taper votre réponse)_",
+    "multi_select_hint": "_(Sélection multiple : appuyez sur les options pour les cocher puis sur Envoyer/Continuer — ou tapez ex. \"1, 2, 3\" ou votre réponse)_",
+    "recommended_tag": "_(Recommandé)_",
+    "other_value": "✍️ **Autre :** {value}",
     "confirm_prompt": "_(Veuillez utiliser le bouton 'Confirmer' pour approuver ou 'Rejeter' pour annuler)_",
     "btn_confirm": "Confirmer",
     "btn_reject": "Rejeter",
+    "btn_continue": "➡️ Continuer",
+    "btn_submit": "✅ Envoyer",
+    "btn_prev": "⬅️ Précédent",
+    "btn_skip": "⏭️ Passer",
+    "option_toggled": "Option #{index} mise à jour",
+    "select_at_least_one": "Veuillez sélectionner au moins une option (ou tapez une réponse / appuyez sur Passer).",
+    "submitted": "✅ Réponses envoyées",
     "answer_sent": "Votre sélection a été envoyée : {answer}"
   },
   "native_cmd": {

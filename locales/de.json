@@ -480,9 +480,19 @@
   "interactive_modal": {
     "default_header": "Agent erwartet Freigabe / Antwort:",
     "options_prompt": "_(Du kannst einen der Buttons unten wählen oder deine Antwort eintippen)_",
+    "multi_select_hint": "_(Mehrfachauswahl: Optionen antippen und dann Senden/Weiter drücken — oder Nummern wie \"1, 2, 3\" bzw. eigene Antwort eingeben)_",
+    "recommended_tag": "_(Empfohlen)_",
+    "other_value": "✍️ **Sonstiges:** {value}",
     "confirm_prompt": "_(Bitte nutze den 'Bestätigen'-Button zum Zulassen oder 'Ablehnen' zum Abbrechen)_",
     "btn_confirm": "Bestätigen",
     "btn_reject": "Ablehnen",
+    "btn_continue": "➡️ Weiter",
+    "btn_submit": "✅ Senden",
+    "btn_prev": "⬅️ Zurück",
+    "btn_skip": "⏭️ Überspringen",
+    "option_toggled": "Option #{index} aktualisiert",
+    "select_at_least_one": "Bitte wählen Sie mindestens eine Option (oder Antwort eingeben / Überspringen).",
+    "submitted": "✅ Antworten gesendet",
     "answer_sent": "Ihre Auswahl wurde gesendet: {answer}"
   },
   "native_cmd": {

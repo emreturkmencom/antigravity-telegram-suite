@@ -172,10 +172,20 @@
   "interactive_modal": {
     "answer_sent": "선택한 응답이 전송되었습니다: {answer}",
     "btn_confirm": "확인",
+    "btn_continue": "➡️ 계속",
+    "btn_prev": "⬅️ 이전",
     "btn_reject": "거절",
+    "btn_skip": "⏭️ 건너뛰기",
+    "btn_submit": "✅ 제출",
     "confirm_prompt": "_('confirm' 버튼으로 승인하거나 'reject' 로 취소하세요)_",
     "default_header": "에이전트 승인 대기 / 질문:",
-    "options_prompt": "_(아래 버튼 중 하나를 선택하거나 답변을 직접 입력할 수 있습니다)_"
+    "multi_select_hint": "_(다중 선택: 옵션을 눌러 선택한 후 제출/계속을 누르거나 \"1, 2, 3\" 또는 직접 답변을 입력하세요)_",
+    "option_toggled": "옵션 #{index} 업데이트됨",
+    "options_prompt": "_(아래 버튼 중 하나를 선택하거나 답변을 직접 입력할 수 있습니다)_",
+    "other_value": "✍️ **기타:** {value}",
+    "recommended_tag": "_(추천)_",
+    "select_at_least_one": "최소 하나의 옵션을 선택하세요 (또는 답변 입력 / 건너뛰기).",
+    "submitted": "✅ 답변이 제출되었습니다"
   },
   "lang": {
     "changed": "✅ 언어가 변경되었습니다: {lang}",

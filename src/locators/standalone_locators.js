@@ -62,38 +62,43 @@ const STANDALONE_LOCATORS_SCRIPT = `
             if (AG_UI.dismissConsentModals()) return null;
             const isVisible = (el) => {
                 if (!el) return false;
+                if (el.classList && el.classList.contains('sr-only') && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'BUTTON')) {
+                    return el.parentElement ? isVisible(el.parentElement) : true;
+                }
                 const r = el.getBoundingClientRect();
                 if (r.width === 0 || r.height === 0) return false;
                 const s = window.getComputedStyle(el);
                 return s.display !== 'none' && s.visibility !== 'hidden';
             };
-            const isExcluded = (el) => !!el.closest('.titlebar, .monaco-workbench .menubar, .monaco-workbench .statusbar, .monaco-workbench .activitybar, .monaco-editor, .editor-widget, .find-widget, .quick-input-widget, .monaco-menu-container, .context-view, .tabs-container, .monaco-action-bar, .actions-container');
+            const isExcluded = (el) => !!el.closest('.titlebar, .monaco-workbench .menubar, .monaco-workbench .statusbar, .monaco-workbench .activitybar, .monaco-editor, .editor-widget, .find-widget, .quick-input-widget, .monaco-menu-container, .context-view, .tabs-container, .monaco-action-bar, .actions-container, [data-testid="battle-winner-survey"]');
 
+            const takeoverCards = Array.from(document.querySelectorAll('[data-testid="interaction-takeover-card"]')).filter(c => isVisible(c) && !isExcluded(c));
             const allRadios = Array.from(document.querySelectorAll('[role="radio"], input[type="radio"]')).filter(el => isVisible(el) && !isExcluded(el));
             const allCheckboxes = Array.from(document.querySelectorAll('[role="checkbox"], input[type="checkbox"]')).filter(el => isVisible(el) && !isExcluded(el));
             const interactiveElements = [...allRadios, ...allCheckboxes];
 
-            let container = null;
-            if (interactiveElements.length > 0) {
-                container = interactiveElements[0].closest('form, fieldset, [role="dialog"], .modal, [class*="rounded"], div.p-4, div.p-3, div.p-2, div.border') ||
+            let container = takeoverCards.at(-1) || null;
+            if (!container && interactiveElements.length > 0) {
+                container = interactiveElements[0].closest('[data-testid="interaction-takeover-card"], .no-focus-agent-input, form, fieldset, [role="dialog"], .modal, [class*="rounded"], div.p-4, div.p-3, div.p-2, div.border') ||
                             interactiveElements[0].parentElement?.parentElement?.parentElement ||
                             interactiveElements[0].parentElement;
             }
 
             if (!container) {
                 const allContainers = Array.from(document.querySelectorAll('.modal, [role="dialog"], .interactive-session, [data-testid*="interactive-modal"], [data-testid*="question"]')).filter(c => isVisible(c) && !isExcluded(c));
-                container = allContainers[0] || null;
+                container = allContainers.at(-1) || null;
             }
 
             if (!container) {
-                const isFileChip = (b) => b.hasAttribute('data-uri') || b.closest('a, code, pre') || /\.(js|jsx|ts|tsx|md|json|py|html|css|txt|sh|sql|yml|yaml)(:\d+|\b)/i.test((b.textContent || '').trim());
+                const isFileChip = (b) => b.hasAttribute('data-uri') || b.closest('a, code, pre') || /\\.(js|jsx|ts|tsx|md|json|py|html|css|txt|sh|sql|yml|yaml)(:\\d+|\\b)/i.test((b.textContent || '').trim());
                 const allBtns = Array.from(document.querySelectorAll('button')).filter(b => isVisible(b) && !isExcluded(b) && !isFileChip(b));
                 const submitBtn = allBtns.find(b => {
+                    if (b.getAttribute('data-testid') === 'interaction-continue-button') return true;
                     const t = (b.textContent || '').trim().toLowerCase();
-                    return t === 'submit' || t === 'gönder' || t === 'skip' || t === 'atla' || t === 'proceed' || t === 'onayla';
+                    return /^(submit|continue|gönder|devam|devam et|skip|atla|proceed|onayla)\\b/i.test(t);
                 });
                 if (submitBtn) {
-                    const cand = submitBtn.closest('form, fieldset, [role="dialog"], .modal, [data-testid*="question"], [data-testid*="interactive"]') || submitBtn.parentElement?.parentElement;
+                    const cand = submitBtn.closest('[data-testid="interaction-takeover-card"], form, fieldset, [role="dialog"], .modal, [data-testid*="question"], [data-testid*="interactive"]') || submitBtn.parentElement?.parentElement;
                     if (cand && !cand.querySelector('[data-lexical-editor="true"]')) {
                         container = cand;
                     }
@@ -105,31 +110,49 @@ const STANDALONE_LOCATORS_SCRIPT = `
             const isModal = interactiveElements.length > 0 || !!container.querySelector('textarea, input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], select, button');
             if (!isModal) return null;
             
-            let headerEl = container.querySelector('.modal-header, [data-testid*="interactive-modal"] h2, [data-testid*="modal"] h2, h2, h3.font-medium, h3, h4, fieldset legend, .font-semibold, .font-medium');
-            let header = (headerEl && headerEl.textContent.trim());
-            
-            const optionCandidateEls = Array.from(container.querySelectorAll(
-                'label, [role="radio"], [role="checkbox"], input[type="radio"], input[type="checkbox"], [data-testid*="option"], div[class*="cursor-pointer"], li'
-            )).filter(el => isVisible(el) && !isExcluded(el));
+            const cleanNodeText = (node) => {
+                if (!node) return '';
+                const clone = node.cloneNode(true);
+                if (clone.querySelectorAll) {
+                    clone.querySelectorAll('style, script, svg, noscript, template, .katex-mathml, math, annotation, [data-testid*="hover-card"], [data-testid*="shortcut-badge"]').forEach(n => n.remove());
+                }
+                return (clone.textContent || '').replace(/\\s+/g, ' ').trim();
+            };
 
+            let headerEl = container.querySelector('[data-testid="ask-question-header-text"], .modal-header, [data-testid*="interactive-modal"] h2, [data-testid*="modal"] h2, h2, h3.font-medium, h3, h4, fieldset legend, .font-semibold, .font-medium');
+            let header = cleanNodeText(headerEl);
+            
+            const modernOptionTexts = Array.from(container.querySelectorAll('label[data-testid="ask-question-option"] [data-testid="ask-question-option-text"]')).filter(el => isVisible(el) && !isExcluded(el));
             let options = [];
-            for (const el of (interactiveElements.length > 0 ? interactiveElements : optionCandidateEls)) {
-                let txt = (el.innerText || el.textContent || '').trim();
-                if (!txt || txt.length <= 2) {
-                    const row = el.closest('label, div.flex, li, [role="button"]') || el.parentElement;
-                    txt = (row?.innerText || row?.textContent || '').trim();
+            if (modernOptionTexts.length > 0) {
+                for (const el of modernOptionTexts) {
+                    let txt = cleanNodeText(el).replace(/^[0-9]+[\\s.)\\-]+/, '').replace(/\\b\\(Recommended\\)\\b/gi, '').trim();
+                    if (txt && !options.includes(txt)) options.push(txt);
                 }
-                if (!txt) {
-                    txt = el.getAttribute('aria-label') || el.getAttribute('value') || '';
-                }
-                txt = txt.replace(/^[0-9]+[\\s.)\\-]+/, '').replace(/\\b\\(Recommended\\)\\b/gi, '').trim();
-                if (txt && !txt.match(/^(Other|Other \\(write your answer\\)|Other \\(write in\\)|Diğer|Submit|Skip|Gönder|Atla|\\d+)$/i)) {
-                    if (!options.includes(txt)) options.push(txt);
+            } else {
+                const optionCandidateEls = Array.from(container.querySelectorAll(
+                    'label, [role="radio"], [role="checkbox"], input[type="radio"], input[type="checkbox"], [data-testid*="option"], div[class*="cursor-pointer"], li'
+                )).filter(el => isVisible(el) && !isExcluded(el));
+
+                for (const el of (interactiveElements.length > 0 ? interactiveElements : optionCandidateEls)) {
+                    if (el.value === '__write_in__') continue;
+                    let txt = (el.innerText || el.textContent || '').trim();
+                    if (!txt || txt.length <= 2) {
+                        const row = el.closest('label, div.flex, li, [role="button"]') || el.parentElement;
+                        txt = (row?.innerText || row?.textContent || '').trim();
+                    }
+                    if (!txt) {
+                        txt = el.getAttribute('aria-label') || el.getAttribute('value') || '';
+                    }
+                    txt = txt.replace(/^[0-9]+[\\s.)\\-]+/, '').replace(/\\b\\(Recommended\\)\\b/gi, '').trim();
+                    if (txt && !txt.match(/^(Other|Other \\(write your answer\\)|Other \\(write in\\)|Diğer|Submit|Continue|Skip|Gönder|Devam|Atla|\\d+)$/i)) {
+                        if (!options.includes(txt)) options.push(txt);
+                    }
                 }
             }
             options = [...new Set(options)];
             
-            const writeInEl = container.querySelector('textarea:not([disabled]), input[type="text"]:not([disabled])');
+            const writeInEl = container.querySelector('[data-testid="ask-question-writein"], textarea:not([disabled]), input[type="text"]:not([disabled])');
             const hasWriteIn = !!writeInEl;
             
             if (options.length === 0 && !hasWriteIn) {

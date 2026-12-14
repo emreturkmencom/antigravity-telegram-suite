@@ -480,9 +480,19 @@
   "interactive_modal": {
     "default_header": "Agent 等待确认 / 问题：",
     "options_prompt": "_（你可以选择下方按钮之一，或直接输入答案）_",
+    "multi_select_hint": "_（多选：点击选项进行勾选，然后按提交/继续，或直接输入如 \"1, 2, 3\" 或自定义回答）_",
+    "recommended_tag": "_（推荐）_",
+    "other_value": "✍️ **其他：** {value}",
     "confirm_prompt": "_（请使用“确认”按钮批准，或使用“拒绝”取消）_",
     "btn_confirm": "确认",
     "btn_reject": "拒绝",
+    "btn_continue": "➡️ 继续",
+    "btn_submit": "✅ 提交",
+    "btn_prev": "⬅️ 上一题",
+    "btn_skip": "⏭️ 跳过",
+    "option_toggled": "选项 #{index} 已更新",
+    "select_at_least_one": "请至少选择一个选项（或输入回答 / 点击跳过）。",
+    "submitted": "✅ 回答已提交",
     "answer_sent": "你的选择已发送：{answer}"
   },
   "native_cmd": {

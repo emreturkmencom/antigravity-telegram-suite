@@ -41,6 +41,7 @@ function _notifyThreadResolved(threadId) {
  */
 const DriverFactory = require('./drivers');
 const { isDeskTarget } = require('./work_orders/desks');
+const { formatModalPrompt, extractModalStateInPage, interactWithModalInPage } = require('./modal_utils');
 const SUBMIT_ACTION_TEXTS = [
     'submit', 'send', 'send message', 'gönder',
     '提交', '发送', '发送消息'
@@ -223,13 +224,24 @@ function findConversationIdByTitle(threadName) {
     return null;
 }
 
+function isLoopbackHttpUrl(url = '') {
+    if (!/^https?:\/\//i.test(url)) return false;
+    try {
+        const host = new URL(url).hostname.toLowerCase();
+        return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+    } catch (_) {
+        return false;
+    }
+}
+
 function isAgentWebTarget(t = {}) {
     const url = t.url || '';
+    if (!isLoopbackHttpUrl(url)) return false;
     return (
         url.includes('/c/') ||
         url.includes('extensionView=true') ||
         url.includes('tab=') ||
-        (url.includes('127.0.0.1') && !url.includes('vscode-'))
+        !url.includes('vscode-')
     );
 }
 
@@ -315,6 +327,9 @@ async function resolveTargets(port, includeIframe = true, options = {}) {
         if (url.includes('devtools://')) return false;
         if (url.startsWith('data:')) return false;
         if (url.startsWith('plugin://')) return false;
+        if (url.startsWith('about:')) return false;
+        // Skip external websites opened inside Antigravity's built-in WebContentsView browser
+        if (/^https?:\/\//i.test(url) && !isLoopbackHttpUrl(url)) return false;
         // Skip outer VS Code webview sandbox wrapper iframes; the inner extensionView=true iframe is a separate target
         if (t.type === 'iframe' && url.startsWith('vscode-webview://')) return false;
         // Skip Antigravity Settings / Customizations editor-tab iframes so chat/autoaccept never target settings UI
@@ -1006,182 +1021,65 @@ async function _domLatestExtraction(port, specificTargetId = null) {
 }
 
 async function getInteractiveModalState(port, specificTargetId = null) {
-    let candidates = filterTargetsById(await resolveTargets(port, true, { specificTargetId }), specificTargetId);
-    
+    const candidates = filterTargetsById(await resolveTargets(port, true, { specificTargetId }), specificTargetId);
+    const extractFnSrc = extractModalStateInPage.toString();
+
     for (const target of candidates) {
+        let client;
         try {
-            const client = await CDP({ target: target.webSocketDebuggerUrl });
+            client = await withTimeout(CDP({ target: target.webSocketDebuggerUrl }), 3000, 'CDP connect timeout');
             const { Runtime } = client;
             await Runtime.enable();
-            const res = await Runtime.evaluate({
-                expression: `(async () => {
-                    // Auto-dismiss "Security Notice & Data Use" consent dialog by unchecking data collection and clicking "Accept and continue"
-                    const consentDialog = Array.from(document.querySelectorAll('[role="dialog"], .modal')).find(d =>
-                        /security notice\\s*&\\s*data use|allow google to collect and use my interactions data/i.test(d.textContent || '')
-                    );
-                    if (consentDialog) {
-                        const cb = consentDialog.querySelector('input[type="checkbox"]');
-                        if (cb && cb.checked) {
-                            cb.click();
-                            await new Promise(r => setTimeout(r, 80));
-                        }
-                        const acceptBtn = Array.from(consentDialog.querySelectorAll('button')).find(b =>
-                            /accept and continue|kabul et/i.test((b.textContent || '').trim())
-                        );
-                        if (acceptBtn) {
-                            acceptBtn.click();
-                            await new Promise(r => setTimeout(r, 150));
-                        }
-                        return null;
-                    }
-
-                    const isVisible = (el) => {
-                        if (!el) return false;
-                        if (el.classList && el.classList.contains('sr-only') && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'BUTTON')) return true;
-                        const r = el.getBoundingClientRect();
-                        if (r.width === 0 || r.height === 0) return false;
-                        const s = window.getComputedStyle(el);
-                        return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity) > 0;
-                    };
-
-                    const isExcluded = (el) => !!el.closest('.titlebar, .monaco-workbench .menubar, .monaco-workbench .statusbar, .monaco-workbench .activitybar, .monaco-editor, .editor-widget, .find-widget, .quick-input-widget, .monaco-menu-container, .context-view, .tabs-container, .monaco-action-bar, .actions-container');
-
-                    // 1. Direct interactive question elements (radio buttons, checkboxes, radiogroup, write-in)
-                    const allRadios = Array.from(document.querySelectorAll('[role="radio"], input[type="radio"]')).filter(el => isVisible(el) && !isExcluded(el));
-                    const allCheckboxes = Array.from(document.querySelectorAll('[role="checkbox"], input[type="checkbox"]')).filter(el => isVisible(el) && !isExcluded(el));
-                    const radiogroups = Array.from(document.querySelectorAll('[role="radiogroup"], textarea[data-testid*="ask-question" i]')).filter(el => isVisible(el) && !isExcluded(el));
-                    const interactiveElements = [...allRadios, ...allCheckboxes, ...radiogroups];
-
-                    let container = null;
-                    if (interactiveElements.length > 0) {
-                        // Walk up to find a container that has all options AND some text (header)
-                        let ancestor = interactiveElements[0].parentElement;
-                        while (ancestor && ancestor !== document.body) {
-                            if (interactiveElements.every(el => ancestor.contains(el))) {
-                                if (ancestor.tagName === 'FORM' || ancestor.tagName === 'FIELDSET' || ancestor.getAttribute('role') === 'dialog' || ancestor.classList.contains('no-focus-ring') || ancestor.classList.contains('modal') || (ancestor.className && ancestor.className.includes('bg-card-border'))) {
-                                    container = ancestor;
-                                    break;
-                                }
-                                const textEls = Array.from(ancestor.querySelectorAll('p, h2, h3, h4, legend'));
-                                if (textEls.some(t => t.textContent.trim().length > 5)) {
-                                    container = ancestor;
-                                    break;
-                                }
-                            }
-                            ancestor = ancestor.parentElement;
-                        }
-                        
-                        // Fallback
-                        if (!container) {
-                            container = interactiveElements[0].closest('form, fieldset, [role="dialog"], .modal, [class*="bg-card-border"], div.p-4, div.p-3, div.p-2, div.border') || interactiveElements[0].parentElement?.parentElement?.parentElement || interactiveElements[0].parentElement;
-                        }
-                    }
-
-                    // 2. Check for standard modal dialog containers
-                    if (!container) {
-                        const allContainers = Array.from(document.querySelectorAll(
-                            '.modal, [role="dialog"], .interactive-session, [data-testid*="interactive-modal"], [data-testid*="question"]'
-                        )).filter(c => isVisible(c) && !isExcluded(c));
-                        container = allContainers[0] || null;
-                    }
-                    
-                    // 3. Check for submit / skip / proceed action buttons
-                    if (!container) {
-                        const allBtns = Array.from(document.querySelectorAll('button, [role="button"], a, div[class*="cursor-pointer"]')).filter(b => isVisible(b) && !isExcluded(b));
-                        const submitBtn = allBtns.find(b => {
-                            const t = (b.textContent || '').trim().toLowerCase();
-                            return t === 'submit' || t === 'skip' || t === 'gönder' || t === 'atla' || t === 'proceed' || t === 'onayla';
-                        });
-                        if (submitBtn) {
-                            container = submitBtn.closest('form, fieldset, [class*="rounded"], div.p-4, div.p-3, div.border') || submitBtn.parentElement?.parentElement;
-                        }
-                    }
-
-                    // 4. Check for write-in textarea
-                    if (!container) {
-                        const otherInput = Array.from(document.querySelectorAll('textarea, input[type="text"]')).find(t => {
-                            if (!isVisible(t) || isExcluded(t) || t.classList.contains('xterm')) return false;
-                            const ph = (t.placeholder || '').toLowerCase();
-                            return ph.includes('other') || ph.includes('answer') || ph.includes('diğer');
-                        });
-                        if (otherInput) {
-                            let ancestor = otherInput.parentElement;
-                            while(ancestor && ancestor !== document.body) {
-                                if (ancestor.querySelectorAll('input[type="radio"], input[type="checkbox"], label').length > 1) {
-                                    container = ancestor;
-                                    break;
-                                }
-                                ancestor = ancestor.parentElement;
-                            }
-                            if (!container) {
-                                container = otherInput.closest('form, fieldset, [class*="rounded"], div.p-4, div') || otherInput.parentElement?.parentElement;
-                            }
-                        }
-                    }
-
-                    if (!container) return null;
-
-                    // Clean clone of container to remove any inline style tags, scripts, svgs, icons
-                    const cleanContainer = container.cloneNode(true);
-                    cleanContainer.querySelectorAll('style, script, svg, [class*="icon"]').forEach(s => s.remove());
-
-                    // Extract Question Header
-                    let headerEl = Array.from(cleanContainer.querySelectorAll('.modal-header, [data-testid*="interactive-modal"] h2, [data-testid*="modal"] h2, h2, h3.font-medium, h3, h4, fieldset legend, .leading-relaxed p, .leading-relaxed, p, .text-sm, .text-base, .font-semibold, .font-medium')).find(el => {
-                        if (el.tagName === 'BUTTON' || el.closest('button') || el.closest('[role="button"]') || el.closest('[role="radiogroup"]')) return false;
-                        return el.textContent.trim().length > 0;
-                    });
-                    let header = (headerEl && headerEl.textContent.trim()) || '';
-
-                    // Extract Options
-                    const optionCandidateEls = Array.from(cleanContainer.querySelectorAll(
-                        'label, [role="radio"], [role="checkbox"], input[type="radio"], input[type="checkbox"], [data-testid*="option"]'
-                    ));
-
-                    let options = [];
-                    for (const el of optionCandidateEls) {
-                        const elClone = el.cloneNode(true);
-                        // Remove write-in textarea, badge numbers (1, 2, etc.), inputs
-                        elClone.querySelectorAll('textarea, input, .rounded.bg-border, span.font-mono').forEach(b => b.remove());
-                        let txt = elClone.textContent.trim();
-                        txt = txt.replace(/^[0-9]+[\\s.)\\-]+/, '').replace(/\\b\\(Recommended\\)\\b/gi, '').trim();
-                        if (txt && !txt.match(/^(Other|Other \\(write your answer\\)|Other \\(write in\\)|Diğer|Submit|Skip|Gönder|Atla|\\d+)$/i)) {
-                            if (!options.includes(txt)) options.push(txt);
-                        }
-                    }
-
-                    options = [...new Set(options)];
-
-                    if (!header && options.length > 0) {
-                        const textNodes = Array.from(cleanContainer.querySelectorAll('p, .text-sm, .text-base, div, legend'));
-                        for (let el of textNodes) {
-                            const txt = el.textContent.trim();
-                            if (txt && (txt.includes('?') || txt.length > 10) && !options.includes(txt) && !options.some(o => o.includes(txt))) {
-                                header = txt;
-                                break;
-                            }
-                        }
-                    }
-
-                    const hasWriteIn = !!cleanContainer.querySelector('textarea, input[type="text"]');
-                    if (options.length === 0 && !hasWriteIn && !cleanContainer.querySelector('[role="dialog"], .modal')) {
-                        return null;
-                    }
-
-                    header = header || 'Agent Soru Sordu / Question';
-
-                    return { header, options };
-                })()`,
+            const res = await withTimeout(Runtime.evaluate({
+                expression: `(${extractFnSrc})({ autoExpand: true })`,
                 awaitPromise: true,
                 returnByValue: true
-            });
+            }), 4000, 'getInteractiveModalState evaluate timeout');
             await client.close();
-            
+
             if (res.result?.value) {
                 return res.result.value;
             }
-        } catch (e) {}
+        } catch (e) {
+            try { if (client) await client.close(); } catch (_) {}
+        }
     }
     return null;
+}
+
+async function interactWithModal(port, actionSpec, specificTargetId = null) {
+    const targetIdToUse = specificTargetId || preferredTargetId;
+    const candidates = filterTargetsById(await resolveTargets(port, true, { specificTargetId: targetIdToUse }), targetIdToUse);
+    const extractFnSrc = extractModalStateInPage.toString();
+    const interactFnSrc = interactWithModalInPage.toString();
+
+    for (const target of candidates) {
+        let client;
+        try {
+            client = await withTimeout(CDP({ target: target.webSocketDebuggerUrl }), 3000, 'CDP connect timeout');
+            const { Runtime } = client;
+            await Runtime.enable();
+            const res = await withTimeout(Runtime.evaluate({
+                expression: `(${interactFnSrc})(${JSON.stringify(actionSpec || {})}, ${extractFnSrc})`,
+                awaitPromise: true,
+                returnByValue: true
+            }), 6000, 'interactWithModal evaluate timeout');
+            await client.close();
+
+            const val = res?.result?.value;
+            if (val && val.reason !== 'no_modal') {
+                return {
+                    ...val,
+                    targetId: (targetIdToUse && target.windowId && target.windowId.startsWith(targetIdToUse))
+                        ? target.windowId
+                        : target.id
+                };
+            }
+        } catch (e) {
+            try { if (client) await client.close(); } catch (_) {}
+        }
+    }
+    return { ok: false, reason: 'no_modal', modalState: null, targetId: targetIdToUse || null };
 }
 
 async function getFullLatestResponse(port, specificTargetId = null, threadName = null, includeThoughts = false) {
@@ -1192,22 +1090,11 @@ async function getFullLatestResponse(port, specificTargetId = null, threadName =
     try {
         const modalState = await getInteractiveModalState(port, targetIdToUse);
         if (modalState) {
-            modalText = `\n\n❓ **${modalState.header || 'Agent Soru Sordu'}**\n`;
-            if (modalState.options && modalState.options.length > 0) {
-                modalText += `\n${t('interactive_modal.options_prompt')}`;
-                modalButtons = {
-                    reply_markup: {
-                        inline_keyboard: modalState.options.map((opt, i) => ([{ text: `${i + 1}️⃣ ${opt}`, callback_data: `ans_${i + 1}` }]))
-                    }
-                };
-            } else {
-                modalText += `\n${t('interactive_modal.confirm_prompt')}`;
-                modalButtons = {
-                    reply_markup: {
-                        inline_keyboard: [ [{ text: t('interactive_modal.btn_confirm'), callback_data: 'ans_Onayla' }, { text: t('interactive_modal.btn_reject'), callback_data: 'ans_Reddet' }] ]
-                    }
-                };
+            const formattedModal = formatModalPrompt(modalState, t);
+            if (formattedModal.text) {
+                modalText = `\n\n${formattedModal.text}`;
             }
+            modalButtons = formattedModal.buttons;
         }
     } catch(e) {}
     
@@ -1478,18 +1365,20 @@ async function waitForAgentResponse(port, timeoutMs = 450000, onProgress = null,
                                 const s = window.getComputedStyle(el);
                                 return s.display !== 'none' && s.visibility !== 'hidden';
                             };
-                            // Only detect modals INSIDE the chat panel — not in editor toolbars, settings, etc.
+                            // Only detect modals INSIDE the chat/agent area — not in editor toolbars, settings, or model-arena surveys
                             const chatPanel = AG_UI.getVisibleChatContainer();
-                            const isInChat = (el) => chatPanel && chatPanel.contains(el);
-                            const radios = Array.from(document.querySelectorAll('[role="radio"], input[type="radio"]')).filter(el => isVisible(el) && isInChat(el));
-                            const checkboxes = Array.from(document.querySelectorAll('[role="checkbox"], input[type="checkbox"]')).filter(el => isVisible(el) && isInChat(el));
-                            const dialogs = Array.from(document.querySelectorAll('[data-testid*="interactive-modal"], [data-testid*="question"]')).filter(el => isVisible(el));
-                            const textareas = Array.from(document.querySelectorAll('textarea')).filter(t => isVisible(t) && isInChat(t) && !t.classList.contains('xterm'));
+                            const isExcludedModal = (el) => !!el.closest('.titlebar, .monaco-workbench .menubar, .monaco-workbench .statusbar, .monaco-workbench .activitybar, .monaco-editor, .editor-widget, .find-widget, .quick-input-widget, .monaco-menu-container, .context-view, .tabs-container, .monaco-action-bar, .actions-container, [data-testid="battle-winner-survey"]');
+                            const isInChatOrTakeover = (el) => !isExcludedModal(el) && ((chatPanel && chatPanel.contains(el)) || !!el.closest('[data-testid="interaction-takeover-card"], .no-focus-agent-input'));
+                            const takeoverCards = Array.from(document.querySelectorAll('[data-testid="interaction-takeover-card"], [data-testid="ask-question-option"], [data-testid="ask-question-collapse-button"], [data-testid="interaction-continue-button"]')).filter(el => isVisible(el) && !isExcludedModal(el));
+                            const radios = Array.from(document.querySelectorAll('[role="radio"], input[type="radio"]')).filter(el => isVisible(el) && isInChatOrTakeover(el));
+                            const checkboxes = Array.from(document.querySelectorAll('[role="checkbox"], input[type="checkbox"]')).filter(el => isVisible(el) && isInChatOrTakeover(el));
+                            const dialogs = Array.from(document.querySelectorAll('[data-testid*="interactive-modal"], [data-testid*="question"]')).filter(el => isVisible(el) && !isExcludedModal(el));
+                            const textareas = Array.from(document.querySelectorAll('textarea')).filter(t => isVisible(t) && isInChatOrTakeover(t) && !t.classList.contains('xterm'));
                             const otherTa = textareas.some(t => {
                                 const ph = (t.placeholder || '').toLowerCase();
-                                return ph.includes('other') || ph.includes('answer') || ph.includes('diğer');
+                                return ph.includes('other') || ph.includes('answer') || ph.includes('diğer') || t.getAttribute('data-testid') === 'ask-question-writein';
                             });
-                            const isModal = radios.length > 0 || checkboxes.length > 0 || dialogs.length > 0 || otherTa;
+                            const isModal = takeoverCards.length > 0 || radios.length > 0 || checkboxes.length > 0 || dialogs.length > 0 || otherTa;
                             
                             const isGenerating = !!AG_UI.getStopButton();
                             const editor = AG_UI.getChatInput();
@@ -1711,197 +1600,38 @@ async function sendViaCDP(text, port, specificTargetId = null) {
                                 };
                             };
                             
-                            // Auto-dismiss "Security Notice & Data Use" consent dialog before checking interactive modals
-                            if (AG_UI.dismissConsentModals && AG_UI.dismissConsentModals()) {
-                                await new Promise(r => setTimeout(r, 200));
-                            }
+                             // Auto-dismiss "Security Notice & Data Use" consent dialog before checking interactive modals
+                             if (AG_UI.dismissConsentModals && AG_UI.dismissConsentModals()) {
+                                 await new Promise(r => setTimeout(r, 200));
+                             }
 
-                            // Check if an interactive modal / question card is active
-                            const isVisible = (el) => {
-                                if (!el) return false;
-                                const r = el.getBoundingClientRect();
-                                if (r.width === 0 || r.height === 0) return false;
-                                if (r.bottom < 0 || r.top > window.innerHeight) return false;
-                                const s = window.getComputedStyle(el);
-                                return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity) > 0;
-                            };
-                            const isExcluded = (el) => !!el.closest('.titlebar, .monaco-workbench .menubar, .monaco-workbench .statusbar, .monaco-workbench .activitybar, .monaco-editor, .editor-widget, .find-widget, .quick-input-widget, .monaco-menu-container, .context-view, .tabs-container, .monaco-action-bar, .actions-container');
+                             const isFileOrCodeChip = (el) => {
+                                 if (!el) return false;
+                                 if (el.hasAttribute('data-uri') || el.closest('a, code, pre, [data-testid="agent-input-box"], [id*="SidePanelInputBox"]')) return true;
+                                 const txt = (el.textContent || '').trim();
+                                 return /\.(js|jsx|ts|tsx|md|json|py|html|css|txt|sh|sql|yml|yaml)(:\d+|\b)/i.test(txt);
+                             };
 
-                            // 1. Direct interactive question elements (radio buttons, checkboxes)
-                            const allRadios = Array.from(document.querySelectorAll('[role="radio"], input[type="radio"]')).filter(el => isVisible(el) && !isExcluded(el));
-                            const allCheckboxes = Array.from(document.querySelectorAll('[role="checkbox"], input[type="checkbox"]')).filter(el => isVisible(el) && !isExcluded(el));
-                            const interactiveElements = [...allRadios, ...allCheckboxes];
-
-                            let modalContainer = null;
-                            if (interactiveElements.length > 0) {
-                                modalContainer = interactiveElements[0].closest('form, fieldset, [role="dialog"], .modal, [class*="rounded"], div.p-4, div.p-3, div.p-2, div.border') ||
-                                                interactiveElements[0].parentElement?.parentElement?.parentElement ||
-                                                interactiveElements[0].parentElement;
-                            }
-
-                            // 2. Check for standard modal dialog containers
-                            if (!modalContainer) {
-                                const allDialogs = Array.from(document.querySelectorAll(
-                                    '.modal, [role="dialog"], .interactive-session, [data-testid*="interactive-modal"], [data-testid*="question"]'
-                                )).filter(c => isVisible(c) && !isExcluded(c));
-                                modalContainer = allDialogs[0] || null;
-                            }
-
-                            // 3. Check for inline question cards with action buttons (exclude file/code links and composer)
-                            const isFileOrCodeChip = (el) => {
-                                if (!el) return false;
-                                if (el.hasAttribute('data-uri') || el.closest('a, code, pre, [data-testid="agent-input-box"], [id*="SidePanelInputBox"]')) return true;
-                                const txt = (el.textContent || '').trim();
-                                return /\.(js|jsx|ts|tsx|md|json|py|html|css|txt|sh|sql|yml|yaml)(:\d+|\b)/i.test(txt);
-                            };
-                            if (!modalContainer) {
-                                const allBtns = Array.from(document.querySelectorAll('button')).filter(b => isVisible(b) && !isExcluded(b) && !isFileOrCodeChip(b));
-                                const submitBtn = allBtns.find(b => {
-                                    const t = (b.textContent || '').trim().toLowerCase();
-                                    return t === 'submit' || t === 'gönder' || t === 'skip' || t === 'atla' || t === 'proceed' || t === 'onayla';
-                                });
-                                if (submitBtn) {
-                                    const candModal = submitBtn.closest('form, fieldset, [role="dialog"], .modal, [data-testid*="question"], [data-testid*="interactive"]') || submitBtn.parentElement?.parentElement;
-                                    if (candModal && !candModal.querySelector('[data-lexical-editor="true"]')) {
-                                        modalContainer = candModal;
-                                    }
-                                }
-                            }
-
-                            // 4. Check for write-in textarea
-                            if (!modalContainer) {
-                                const otherInput = Array.from(document.querySelectorAll('textarea, input[type="text"]')).find(t => {
-                                    if (!isVisible(t) || isExcluded(t) || t.classList.contains('xterm')) return false;
-                                    const ph = (t.placeholder || '').toLowerCase();
-                                    return ph.includes('other') || ph.includes('answer') || ph.includes('diğer');
-                                });
-                                if (otherInput) {
-                                    modalContainer = otherInput.closest('form, fieldset, [class*="rounded"], div.p-4, div') || otherInput.parentElement?.parentElement;
-                                }
-                            }
-
-                            const isModalActive = !!modalContainer;
-                            const container = modalContainer || document;
-
-                            const isConfirmAction = escapedText.toLowerCase() === 'onayla' || escapedText.toLowerCase() === 'confirm' || escapedText.toLowerCase() === 'evet' || escapedText.toLowerCase() === 'yes';
-                            const isRejectAction = escapedText.toLowerCase() === 'reddet' || escapedText.toLowerCase() === 'reject' || escapedText.toLowerCase() === 'hayır' || escapedText.toLowerCase() === 'no' || escapedText.toLowerCase() === 'skip' || escapedText.toLowerCase() === 'atla' || escapedText.toLowerCase() === 'iptal' || escapedText.toLowerCase() === 'cancel' || escapedText.toLowerCase() === '/stop';
-
-                            if (isModalActive && (isConfirmAction || isRejectAction)) {
-                                const allBtns = Array.from(container.querySelectorAll('button')).filter(b => isVisible(b) && !isExcluded(b));
-                                const btnTarget = isConfirmAction 
-                                    ? allBtns.find(b => {
-                                        const t = (b.textContent || '').trim().toLowerCase();
-                                        return t.includes('submit') || t.includes('gönder') || t.includes('approve') || t.includes('allow') || t.includes('confirm') || t.includes('proceed') || t.includes('onayla');
-                                    })
-                                    : allBtns.find(b => {
-                                        const t = (b.textContent || '').trim().toLowerCase();
-                                        return t.includes('skip') || t.includes('cancel') || t.includes('iptal') || t.includes('reject') || t.includes('deny') || t.includes('dismiss') || t.includes('atla');
-                                    });
-
-                                if (btnTarget) {
-                                    btnTarget.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-                                    btnTarget.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-                                    btnTarget.click();
-                                    return { found: true, method: 'modal_button', target: '${target.title?.substring(0, 30) || 'unknown'}' };
-                                }
-                            }
-
-                            if (isModalActive) {
-                                const optionItems = Array.from(container.querySelectorAll(
-                                    'label, [role="radio"], [role="checkbox"], input[type="radio"], input[type="checkbox"], [data-testid*="option"], div[class*="cursor-pointer"], li'
-                                )).filter(el => isVisible(el) && !isExcluded(el));
-
-                                const totalOptions = Math.max(optionItems.length, interactiveElements.length);
-                                const optIndex = parseInt(escapedText) - 1;
-
-                                // A: Selection by option number (1, 2, 3...)
-                                if (!Number.isNaN(optIndex) && optIndex >= 0 && escapedText.match(/^\\d+$/) && optIndex < totalOptions) {
-                                    const targetEl = interactiveElements[optIndex] || optionItems[optIndex];
-                                    if (targetEl) {
-                                        targetEl.scrollIntoView({ block: 'nearest' });
-                                        targetEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-                                        targetEl.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-                                        targetEl.click();
-                                        const innerInput = targetEl.querySelector ? targetEl.querySelector('input') : null;
-                                        if (innerInput && innerInput !== targetEl) {
-                                            innerInput.click();
-                                            innerInput.dispatchEvent(new Event('change', { bubbles: true }));
-                                        }
-
-                                        const allBtns = Array.from(document.querySelectorAll('button')).filter(b => isVisible(b) && !isExcluded(b));
-                                        const sb = allBtns.find(b => {
-                                            const t = (b.textContent || '').trim().toLowerCase();
-                                            return t.includes('submit') || t.includes('gönder') || t.includes('proceed') || t.includes('allow') || t.includes('onayla');
-                                        });
-                                        if (sb) setTimeout(() => {
-                                            sb.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-                                            sb.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-                                            sb.click();
-                                        }, 100);
-                                        return { found: true, method: 'radio', target: '${target.title?.substring(0, 30) || 'unknown'}' };
-                                    }
-                                }
-
-                                // B: Selection by option text match (only when real question options exist and prompt >= 2 chars)
-                                const cleanPrompt = escapedText.trim().toLowerCase();
-                                const matchingEl = (interactiveElements.length > 0 && cleanPrompt.length >= 2)
-                                    ? optionItems.find(el => {
-                                        if (isFileOrCodeChip(el)) return false;
-                                        const t = (el.innerText || el.textContent || '').trim().toLowerCase();
-                                        return t && (t === cleanPrompt || (cleanPrompt.length >= 4 && t.includes(cleanPrompt)));
-                                    })
-                                    : null;
-                                if (matchingEl) {
-                                    matchingEl.scrollIntoView({ block: 'nearest' });
-                                    matchingEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-                                    matchingEl.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-                                    matchingEl.click();
-                                    const allBtns = Array.from(document.querySelectorAll('button')).filter(b => isVisible(b) && !isExcluded(b));
-                                    const sb = allBtns.find(b => {
-                                        const t = (b.textContent || '').trim().toLowerCase();
-                                        return t.includes('submit') || t.includes('gönder') || t.includes('proceed') || t.includes('allow') || t.includes('onayla');
-                                    });
-                                    if (sb) setTimeout(() => sb.click(), 100);
-                                    return { found: true, method: 'option_text_match', target: '${target.title?.substring(0, 30) || 'unknown'}' };
-                                }
-
-                                // C: Check for write-in textarea or input
-                                const writeIn = container.querySelector('textarea:not([disabled]), input[type="text"]:not([disabled])') ||
-                                                Array.from(document.querySelectorAll('textarea, input[type="text"]')).find(t => {
-                                                    if (!isVisible(t) || isExcluded(t) || t.classList.contains('xterm')) return false;
-                                                    const ph = (t.placeholder || '').toLowerCase();
-                                                    return ph.includes('other') || ph.includes('answer') || ph.includes('diğer');
-                                                });
-                                if (writeIn && isVisible(writeIn)) {
-                                    writeIn.focus();
-                                    const setter = Object.getOwnPropertyDescriptor(writeIn.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')?.set;
-                                    if (setter) setter.call(writeIn, escapedText);
-                                    else writeIn.value = escapedText;
-
-                                    writeIn.dispatchEvent(new Event('input', { bubbles: true }));
-                                    writeIn.dispatchEvent(new Event('change', { bubbles: true }));
-
-                                    const allBtns = Array.from(document.querySelectorAll('button')).filter(b => isVisible(b) && !isExcluded(b));
-                                    const sb = allBtns.find(b => {
-                                        const t = (b.textContent || '').trim().toLowerCase();
-                                        return t.includes('submit') || t.includes('gönder') || t.includes('proceed') || t.includes('allow') || t.includes('onayla');
-                                    });
-                                    if (sb) setTimeout(() => sb.click(), 100);
-                                    return { found: true, method: 'write-in', target: '${target.title?.substring(0, 30) || 'unknown'}' };
-                                }
-
-                                // D: If modal is active but user wants to send a regular prompt/command and Skip button exists:
-                                const allBtns = Array.from(container.querySelectorAll('button')).filter(b => isVisible(b) && !isExcluded(b));
-                                const skipBtn = allBtns.find(b => {
-                                    const t = (b.textContent || '').trim().toLowerCase();
-                                    return t.includes('skip') || t.includes('cancel') || t.includes('atla') || t.includes('iptal') || t.includes('dismiss');
-                                });
-                                if (skipBtn) {
-                                    skipBtn.click();
-                                    await new Promise(r => setTimeout(r, 200));
-                                    // Fall through to regular chat input below!
-                                }
-                            }
+                             // Check & handle interactive modal / ask_question takeover card first
+                             const _extractModalFn = ${extractModalStateInPage.toString()};
+                             const _interactModalFn = ${interactWithModalInPage.toString()};
+                             const modalRes = await _interactModalFn({ action: 'free_input', text: escapedText }, _extractModalFn);
+                             if (modalRes && modalRes.ok) {
+                                 return {
+                                     found: true,
+                                     method: modalRes.method || 'modal_button',
+                                     modalState: modalRes.modalState || null,
+                                     target: '${target.title?.substring(0, 30) || 'unknown'}'
+                                 };
+                             }
+                             if (modalRes && modalRes.reason && modalRes.reason !== 'no_modal' && modalRes.reason !== 'fallthrough_to_composer') {
+                                 return {
+                                     found: false,
+                                     reason: 'invalid_modal_option',
+                                     detail: modalRes.reason,
+                                     target: '${target.title?.substring(0, 30) || 'unknown'}'
+                                 };
+                             }
                             
                             // Use the robust centralized locator to find the actual chat input
                             const editor = AG_UI.getChatInput();
@@ -2078,7 +1808,7 @@ async function sendViaCDP(text, port, specificTargetId = null) {
                     } catch (_) {}
                     const nativeEnter = isMac ? 36 : 13;
 
-                    const isModalMethod = ['modal_button', 'radio', 'option_text_match', 'write-in'].includes(val.method);
+                    const isModalMethod = ['modal_button', 'radio', 'option_text_match', 'write-in', 'skip', 'toggle', 'prev'].includes(val.method);
                     if (!isModalMethod) {
                         await Input.dispatchKeyEvent({ type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: nativeEnter, text: '\r' });
                         await Input.dispatchKeyEvent({ type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: nativeEnter });
@@ -2620,14 +2350,83 @@ async function switchAgentThread(port, threadName, targetWorkspaceName = null, t
             
             if (driver.appType === 'agent' || isAgentWebTarget(target)) {
                 let threadId = targetThreadId;
-                if (!threadId && threadNameToIdCache.has(threadName)) {
+                if (!threadId && threadName && threadNameToIdCache.has(threadName)) {
                     threadId = threadNameToIdCache.get(threadName);
+                }
+
+                // Resolve threadId from Redux trajectorySummaries when only threadName was provided
+                // (e.g. legacy messageTargetMap entries or collapsed sidebar project folders)
+                if (!threadId && threadName) {
+                    const resolvedRes = await Runtime.evaluate({
+                        expression: `(() => {
+                            try {
+                                const desiredName = ${threadNameStr}.trim().toLowerCase();
+                                const desiredWs = ${targetWsNameStr};
+                                const root = document.getElementById("root");
+                                const fk = root && Object.keys(root).find(k => k.startsWith("__reactContainer") || k.startsWith("__reactFiber"));
+                                const seen = new Set();
+                                const q = [root && fk ? root[fk] : null];
+                                let store = null;
+                                let steps = 0;
+                                while (q.length && steps++ < 6000) {
+                                    const n = q.shift();
+                                    if (!n || seen.has(n)) continue;
+                                    seen.add(n);
+                                    const s = n.memoizedProps?.store || n.memoizedProps?.value?.store;
+                                    if (s && typeof s.getState === "function") {
+                                        const st = s.getState();
+                                        if (st && st.trajectorySummaries && st.trajectorySummaries.summaries) {
+                                            store = s;
+                                            break;
+                                        }
+                                    }
+                                    if (n.child) q.push(n.child);
+                                    if (n.sibling) q.push(n.sibling);
+                                }
+                                if (!store) return null;
+                                const summaries = store.getState()?.trajectorySummaries?.summaries || {};
+                                let bestId = null;
+                                let bestScore = -1;
+                                for (const [cid, info] of Object.entries(summaries)) {
+                                    if (!info || info.archived) continue;
+                                    const title = String(info.summary || '').trim().toLowerCase();
+                                    if (!title || title !== desiredName) continue;
+                                    const sec = Number(info.lastModifiedTime?.seconds || 0);
+                                    let wsBonus = 0;
+                                    if (desiredWs) {
+                                        const wsUris = (info.workspaces || []).map(w => decodeURIComponent(String(w.workspaceFolderAbsoluteUri || '')).toLowerCase());
+                                        if (wsUris.some(u => u.endsWith('/' + desiredWs) || u.includes('/' + desiredWs + '/'))) {
+                                            wsBonus = 1e12;
+                                        }
+                                    }
+                                    const score = wsBonus + sec;
+                                    if (score > bestScore) {
+                                        bestScore = score;
+                                        bestId = cid;
+                                    }
+                                }
+                                return bestId;
+                            } catch (_) {
+                                return null;
+                            }
+                        })()`,
+                        returnByValue: true
+                    }).catch(() => null);
+                    if (resolvedRes?.result?.value) {
+                        threadId = resolvedRes.result.value;
+                        threadNameToIdCache.set(threadName, threadId);
+                    }
                 }
 
                 if (threadId) {
                     const directRes = await Runtime.evaluate({
                         expression: `(async () => {
                             const targetId = ${JSON.stringify(threadId)};
+                            const curHref = window.location.href || '';
+                            const selectedCascade = document.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]')?.getAttribute('data-cascade-id') || '';
+                            if (curHref.includes('/c/' + targetId) || selectedCascade === targetId) {
+                                return 'already-active';
+                            }
                             let link = document.querySelector('[data-testid="conversation-row-sidebar"][data-cascade-id="' + targetId + '"] a') ||
                                        document.querySelector('a[href*="' + targetId + '"]');
                             if (link) {
@@ -2688,12 +2487,18 @@ async function switchAgentThread(port, threadName, targetWorkspaceName = null, t
                     });
 
                     await client.close();
+                    if (directRes.result?.value === 'already-active') {
+                        lastResolvedThreadId = threadId;
+                        _notifyThreadResolved(threadId);
+                        if (threadName) threadNameToIdCache.set(threadName, threadId);
+                        return target.windowId || target.id;
+                    }
                     if (directRes.result?.value === 'clicked') {
                         console.log(`[switchAgentThread] Direct switched to thread ID "${threadId}", waiting 1200ms...`);
                         await new Promise(r => setTimeout(r, 1200));
                         lastResolvedThreadId = threadId;
                         _notifyThreadResolved(threadId);
-                        threadNameToIdCache.set(threadName, threadId);
+                        if (threadName) threadNameToIdCache.set(threadName, threadId);
                         return target.windowId || target.id;
                     }
                 }
@@ -3041,8 +2846,12 @@ async function isAgentWorking(port, specificTargetId = null) {
                 expression: `
                     ${DriverFactory.getDriver().getLocatorsScript()}
                     (function() {
+                        const isExcludedModal = (el) => !!el.closest('.titlebar, .monaco-workbench .menubar, .monaco-workbench .statusbar, .monaco-workbench .activitybar, .monaco-editor, .editor-widget, .find-widget, .quick-input-widget, .monaco-menu-container, .context-view, .tabs-container, .monaco-action-bar, .actions-container, [data-testid="battle-winner-survey"]');
+                        const takeoverEl = Array.from(document.querySelectorAll('[data-testid="interaction-takeover-card"], [data-testid="ask-question-option"], [data-testid="ask-question-writein"], [data-testid="interaction-continue-button"]')).find(el => !isExcludedModal(el));
                         const container = document.querySelector('.antigravity-agent-side-panel, .modal, [role="dialog"], .interactive-session') || document;
-                        const isModal = !!container.querySelector('textarea[placeholder*="Other" i], textarea[placeholder*="answer" i], input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], select, [data-testid="interactive-modal"]');
+                        const legacyModalEl = Array.from(container.querySelectorAll('textarea[placeholder*="Other" i], textarea[placeholder*="answer" i], input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], select, [data-testid="interactive-modal"]')).find(el => !isExcludedModal(el));
+                        const isModal = !!(takeoverEl || legacyModalEl);
+                        if (isModal) return false;
 
                         const isGenerating = !!AG_UI.getStopButton();
                         const editor = AG_UI.getChatInput();
@@ -3630,6 +3439,8 @@ module.exports = {
     getSelectableSlashCommandForTarget,
     findConversationIdByTitle,
     isAgentWorking,
+    getInteractiveModalState,
+    interactWithModal,
     getFullLatestResponse,
     snapshotChatState,
     captureAgentScreenshot,

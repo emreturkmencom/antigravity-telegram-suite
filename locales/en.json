@@ -480,9 +480,19 @@
   "interactive_modal": {
     "default_header": "Agent Pending Approval / Question:",
     "options_prompt": "_(You can select one of the buttons below or type your answer)_",
+    "multi_select_hint": "_(Multi-select: tap options to toggle, then press Submit/Continue — or type numbers like \"1, 2, 3\" or your own answer)_",
+    "recommended_tag": "_(Recommended)_",
+    "other_value": "✍️ **Other:** {value}",
     "confirm_prompt": "_(Please use the 'confirm' button to approve or 'reject' to cancel)_",
     "btn_confirm": "Confirm",
     "btn_reject": "Reject",
+    "btn_continue": "➡️ Continue",
+    "btn_submit": "✅ Submit",
+    "btn_prev": "⬅️ Back",
+    "btn_skip": "⏭️ Skip",
+    "option_toggled": "Option #{index} updated",
+    "select_at_least_one": "Please select at least one option (or type an answer / press Skip).",
+    "submitted": "✅ Answers submitted",
     "answer_sent": "Your selection has been sent: {answer}"
   },
   "native_cmd": {

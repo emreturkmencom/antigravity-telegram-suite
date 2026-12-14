@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.9.8] - 2026-12-14
+
+### Fixed
+- **Fixed Multi-Question (`1/3`) & Multi-Select `ask_question` Support for Antigravity 2.36+ (`src/modal_utils.js`, `src/cdp_controller.js`, `src/index.js`, `src/task_watcher.js`, `src/locators/`)**:
+  - **Takeover Card & Multi-Step Wizard Navigation**: Targeted Antigravity 2.36+'s `[data-testid="interaction-takeover-card"]` footer component, supporting `[data-testid="interaction-continue-button"]` across intermediate steps (`"Continue"`) and final steps (`"Submit"`), `[data-testid="interaction-skip-button"]`, `"Previous question"` navigation, automatic expansion of collapsed questionnaires (`[data-testid="ask-question-collapse-button"]`), and exclusion of `[data-testid="battle-winner-survey"]` surveys.
+  - **Multi-Select Toggle & Full Option Rendering in Telegram**: Added in-place Telegram checkbox toggling (`qopt_<N>`), compact `[ ⬅️ Back | ➡️ Continue (N) / ✅ Submit (N) | ⏭️ Skip ]` controls (`qact_*`), full numbered option descriptions in the message body (so long options are never unreadable due to Telegram's single-line button truncation), multi-number text selection (`"1, 2, 3"`, `"1-3"`), React `_valueTracker`-safe `"Other"` write-in input, and automatic `<style>` / CSS stripping from `[data-markdown-root]` nodes.
+  - **Swipe-Reply Routing, Redux Thread Lookup, & WebContentsView Filtering**: Stripped `[Replying to Agent's message: ...]` prefixes when answering active modals, resolved conversation UUIDs by title from Redux `trajectorySummaries` when sidebar folders are collapsed, filtered out external `WebContentsView` browser tabs from `resolveTargets`, and added `TaskWatcher` notifications for tool-only `ask_question` turns across all 7 locales.
+
 ## [3.9.7] - 2026-11-30
 
 ### Fixed

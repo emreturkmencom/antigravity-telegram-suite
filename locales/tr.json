@@ -480,9 +480,19 @@
   "interactive_modal": {
     "default_header": "Ajan Onay / Soru Bekliyor:",
     "options_prompt": "_(Aşağıdaki butonlardan birini seçebilir veya yazabilirsiniz)_",
+    "multi_select_hint": "_(Çoklu seçim: şıkları işaretleyip Gönder/Devam Et'e basabilir veya \"1, 2, 3\" ya da kendi yanıtınızı yazabilirsiniz)_",
+    "recommended_tag": "_(Önerilen)_",
+    "other_value": "✍️ **Diğer:** {value}",
     "confirm_prompt": "_(Lütfen onaylamak için 'onayla' veya iptal etmek için 'reddet' butonunu kullanın)_",
     "btn_confirm": "Onayla",
     "btn_reject": "Reddet",
+    "btn_continue": "➡️ Devam Et",
+    "btn_submit": "✅ Gönder",
+    "btn_prev": "⬅️ Önceki",
+    "btn_skip": "⏭️ Atla",
+    "option_toggled": "Seçenek #{index} güncellendi",
+    "select_at_least_one": "Lütfen en az bir seçenek işaretleyin (veya yanıt yazın / Atla'ya basın).",
+    "submitted": "✅ Yanıtlar gönderildi",
     "answer_sent": "Seçiminiz iletildi: {answer}"
   },
   "native_cmd": {

@@ -480,9 +480,19 @@
   "interactive_modal": {
     "default_header": "El Agente Espera Aprobación / Pregunta:",
     "options_prompt": "_(Puedes seleccionar uno de los botones abajo o escribir tu respuesta)_",
+    "multi_select_hint": "_(Selección múltiple: toca las opciones para marcarlas y pulsa Enviar/Continuar — o escribe números como \"1, 2, 3\" o tu propia respuesta)_",
+    "recommended_tag": "_(Recomendado)_",
+    "other_value": "✍️ **Otro:** {value}",
     "confirm_prompt": "_(Por favor usa el botón 'Confirmar' para aprobar o 'Rechazar' para cancelar)_",
     "btn_confirm": "Confirmar",
     "btn_reject": "Rechazar",
+    "btn_continue": "➡️ Continuar",
+    "btn_submit": "✅ Enviar",
+    "btn_prev": "⬅️ Anterior",
+    "btn_skip": "⏭️ Omitir",
+    "option_toggled": "Opción #{index} actualizada",
+    "select_at_least_one": "Selecciona al menos una opción (o escribe una respuesta / pulsa Omitir).",
+    "submitted": "✅ Respuestas enviadas",
     "answer_sent": "Su selección ha sido enviada: {answer}"
   },
   "native_cmd": {

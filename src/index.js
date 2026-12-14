@@ -11,7 +11,8 @@ const { config, isIDERunning, killIDE, cleanLockFile, launchIDE, getLastWorkspac
 
 // Initialize sleep prevention on macOS if enabled in .env
 initCaffeinate();
-const { isAgentWorking, getFullLatestResponse, snapshotChatState, captureAgentScreenshot, captureFullIDEScreenshot, waitForAgentResponse, sendViaCDP, clickArtifactButton, triggerNewChat, triggerModelMenu, getAvailableModels, selectModel, getCurrentModel, getCurrentPermissionMode, selectPermissionMode, stopAgent, getQuota, getQuotaStructured, listWindows, setPreferredWindow, getPreferredWindow, getPreferredTargetId, getCachedWindows, closeWindow, closeAllEditors, listAgentThreads, switchAgentThread, renameAgentThread, setAgentThreadPinned, getActiveThreadId, getActiveThreadInfo, setActiveWorkspace, switchStandaloneWorkspace, listStandaloneWorkspaces, getLastResolvedThreadId, setLastResolvedThreadId, setOnThreadResolved } = require('./cdp_controller');
+const { isAgentWorking, getInteractiveModalState, interactWithModal, getFullLatestResponse, snapshotChatState, captureAgentScreenshot, captureFullIDEScreenshot, waitForAgentResponse, sendViaCDP, clickArtifactButton, triggerNewChat, triggerModelMenu, getAvailableModels, selectModel, getCurrentModel, getCurrentPermissionMode, selectPermissionMode, stopAgent, getQuota, getQuotaStructured, listWindows, setPreferredWindow, getPreferredWindow, getPreferredTargetId, getCachedWindows, closeWindow, closeAllEditors, listAgentThreads, switchAgentThread, renameAgentThread, setAgentThreadPinned, getActiveThreadId, getActiveThreadInfo, setActiveWorkspace, switchStandaloneWorkspace, listStandaloneWorkspaces, getLastResolvedThreadId, setLastResolvedThreadId, setOnThreadResolved } = require('./cdp_controller');
+const { formatModalPrompt, stripReplyContextForModal } = require('./modal_utils');
 const { formatQuotaCardHtml } = require('./quota_formatter');
 const autoaccept = require('./autoaccept');
 const updater = require('./updater');
@@ -1335,7 +1336,18 @@ const handleLatest = async (ctx, editMessageId = null) => {
                 }
             }
         } else {
-            await sendBotMessage(ctx, text, fullHeader, combinedButtons);
+            const sentIds = await sendBotMessage(ctx, text, fullHeader, combinedButtons);
+            if (sentIds && sentIds.length > 0) {
+                const activeInfo = await getActiveThreadInfo(CDP_PORT, targetId).catch(() => null);
+                const entry = {
+                    targetId: targetId || getPreferredTargetId() || null,
+                    threadName: activeInfo ? activeInfo.name : null,
+                    threadId: (activeInfo && activeInfo.id) || getLastResolvedThreadId() || null,
+                    workspaceName: activeInfo ? activeInfo.workspace : null,
+                };
+                sentIds.forEach(id => messageTargetMap.set(id, entry));
+                saveMessageTargetMap(messageTargetMap);
+            }
         }
     } catch (err) {
         ctx.reply(t('latest.error', { error: err.message }));
@@ -5181,68 +5193,140 @@ function extractQuotedContext(ctx) {
 }
 
 
-// ===== INTERACTIVE MODAL ANSWER HANDLER =====
-bot.action(/^ans_(.+)$/, async (ctx) => {
-    const answer = ctx.match[1];
-    await ctx.answerCbQuery(t('interactive_modal.answer_sent', { answer }));
-    
-    let targetId = getPreferredTargetId();
-    let explicitThreadName = null;
-    if (ctx.callbackQuery.message) {
-        const val = messageTargetMap.get(ctx.callbackQuery.message.message_id);
-        if (typeof val === 'string') targetId = val;
-        else if (val) { targetId = val.targetId; explicitThreadName = val.threadName; }
+// ===== INTERACTIVE MODAL & QUESTIONNAIRE HELPERS =====
+function getRoutingFromMessageMap(msgId, fallbackTargetId = null) {
+    const routing = {
+        targetId: fallbackTargetId,
+        threadName: null,
+        threadId: null,
+        workspaceName: null,
+    };
+    if (!msgId) return routing;
+    const val = messageTargetMap.get(msgId);
+    if (typeof val === 'string') {
+        routing.targetId = val;
+    } else if (val && typeof val === 'object') {
+        routing.targetId = val.targetId || fallbackTargetId;
+        routing.threadName = val.threadName || null;
+        routing.threadId = val.threadId || null;
+        routing.workspaceName = val.workspaceName || null;
     }
-    
-    // Fire-and-forget: don't block Telegraf's update loop
+    return routing;
+}
+
+async function ensureRoutingThreadActive(routing) {
+    if (!routing) return;
+    if (routing.threadId || routing.threadName) {
+        await switchAgentThread(
+            CDP_PORT,
+            routing.threadName || '',
+            routing.workspaceName || null,
+            routing.threadId || null
+        ).catch(() => {});
+    }
+}
+
+async function recordMessageTargetEntries(sentIds, targetId) {
+    if (!sentIds || sentIds.length === 0 || !targetId) return;
+    const activeInfo = await getActiveThreadInfo(CDP_PORT, targetId).catch(() => null);
+    const entry = {
+        targetId,
+        threadName: activeInfo ? activeInfo.name : null,
+        threadId: (activeInfo && activeInfo.id) || getLastResolvedThreadId() || null,
+        workspaceName: activeInfo ? activeInfo.workspace : null,
+    };
+    sentIds.forEach(id => messageTargetMap.set(id, entry));
+    saveMessageTargetMap(messageTargetMap);
+}
+
+async function updateModalMessageInPlace(ctx, targetId, modalState) {
+    const msg = ctx.callbackQuery?.message;
+    const formatted = formatModalPrompt(modalState, t);
+    const existingRows = msg?.reply_markup?.inline_keyboard || [];
+    const latestControlRow = existingRows.find(
+        row => Array.isArray(row) && row.some(btn => btn && btn.callback_data === 'latest_refresh')
+    );
+    const baseKb = formatted.buttons?.reply_markup?.inline_keyboard || [];
+    const mergedKb = latestControlRow ? [...baseKb, latestControlRow] : baseKb;
+
+    const header = await getChatHeader(targetId, t('ask.done'));
+    const htmlBody = `<b>${header}</b>\n\n${markdownToTelegramHtml(formatted.text)}`;
+
+    if (msg && msg.message_id) {
+        try {
+            await ctx.telegram.editMessageText(
+                ctx.chat.id,
+                msg.message_id,
+                undefined,
+                htmlBody,
+                {
+                    parse_mode: 'HTML',
+                    reply_markup: { inline_keyboard: mergedKb }
+                }
+            );
+            await recordMessageTargetEntries([msg.message_id], targetId);
+            return;
+        } catch (editErr) {
+            if (editErr.message && editErr.message.includes('message is not modified')) {
+                return;
+            }
+            if (editErr.message && editErr.message.includes("can't parse entities")) {
+                const plain = `${header.replace(/<[^>]+>/g, '')}\n\n${formatted.text}`.slice(0, 4000);
+                try {
+                    await ctx.telegram.editMessageText(
+                        ctx.chat.id,
+                        msg.message_id,
+                        undefined,
+                        plain,
+                        { reply_markup: { inline_keyboard: mergedKb } }
+                    );
+                    await recordMessageTargetEntries([msg.message_id], targetId);
+                    return;
+                } catch (_) {}
+            }
+        }
+    }
+
+    const sentIds = await sendBotMessage(
+        ctx,
+        formatted.text,
+        header,
+        { reply_markup: { inline_keyboard: mergedKb } },
+        msg?.message_id || null
+    );
+    await recordMessageTargetEntries(sentIds, targetId);
+}
+
+function awaitAndSendPostModalAgentResponse(ctx, targetId, explicitThreadName, strippedAnswerLabel = '') {
     (async () => {
         isAgentBusy = true;
         if (global.__taskWatcher) global.__taskWatcher.setBusy(true);
         try {
-            if (ctx.callbackQuery?.message) {
-                await ctx.editMessageReplyMarkup({
-                    inline_keyboard: [[{ text: `✅ ${answer}`, callback_data: 'noop' }]]
-                }).catch(() => {});
-            }
-
-            if (explicitThreadName) await switchAgentThread(CDP_PORT, explicitThreadName).catch(()=>{});
-            setReaction(ctx, REACTION.THINKING, ctx.callbackQuery.message?.message_id).catch(() => {});
-            const res = await sendViaCDP(answer, CDP_PORT, targetId);
-            if (typeof res === 'string' && res !== "INVALID_MODAL_OPTION") targetId = res;
-            
-            if (res === "INVALID_MODAL_OPTION") {
-                return await ctx.reply(t('error.modal_active') || 'A modal is currently active in the IDE. Please select a valid option or dismiss it before sending a message.');
-            }
-
-            await new Promise(r => setTimeout(r, 500));
+            const msgId = ctx.callbackQuery?.message?.message_id;
+            setReaction(ctx, REACTION.THINKING, msgId).catch(() => {});
+            await new Promise(r => setTimeout(r, 400));
             await snapshotChatState(CDP_PORT, targetId).catch(() => {});
 
             const isDone = await waitForAgentResponse(CDP_PORT, 450000, createProgressHandler(ctx), targetId);
-            let text = "";
-            let interactiveButtons = null;
-            if (isDone) {
-                await new Promise(r => setTimeout(r, 500));
-                let _latestRes = await getFullLatestResponse(CDP_PORT, targetId, explicitThreadName);
-                text = typeof _latestRes === 'string' ? _latestRes : _latestRes.text;
-                interactiveButtons = typeof _latestRes === 'string' ? null : _latestRes.buttons;
-                text = stripQueryFromResponse(text, answer);
-            } else {
+            if (!isDone) {
                 return await ctx.reply(t('ask.timeout'));
             }
-            
+
+            await new Promise(r => setTimeout(r, 500));
+            const latestRes = await getFullLatestResponse(CDP_PORT, targetId, explicitThreadName);
+            let text = typeof latestRes === 'string' ? latestRes : latestRes.text;
+            const interactiveButtons = typeof latestRes === 'string' ? null : latestRes.buttons;
+            if (strippedAnswerLabel) {
+                text = stripQueryFromResponse(text, strippedAnswerLabel);
+            }
             if (!text) text = t('ask.done_empty');
+
             const header = await getChatHeader(targetId, t('ask.done'));
             const buttons = interactiveButtons ? interactiveButtons : await buildMainMenu(null, null, targetId);
-
-            const sentIds = await sendBotMessage(ctx, text, header, buttons, ctx.callbackQuery.message.message_id);
-            if (sentIds && sentIds.length > 0 && targetId) {
-                const activeInfo = await getActiveThreadInfo(CDP_PORT, targetId).catch(() => null);
-                const currentThreadName = activeInfo ? activeInfo.name : null;
-                sentIds.forEach(id => messageTargetMap.set(id, { targetId, threadName: currentThreadName }));
-                saveMessageTargetMap(messageTargetMap);
-            }
+            const sentIds = await sendBotMessage(ctx, text, header, buttons, msgId);
+            await recordMessageTargetEntries(sentIds, targetId);
         } catch (e) {
-            ctx.reply(t('error.general_error', { error: e.message })).catch(()=>{});
+            ctx.reply(t('error.general_error', { error: e.message })).catch(() => {});
         } finally {
             isAgentBusy = false;
             if (global.__taskWatcher) {
@@ -5251,6 +5335,157 @@ bot.action(/^ans_(.+)$/, async (ctx) => {
             }
         }
     })();
+}
+
+// Multi-select checkbox toggle handler
+bot.action(/^qopt_(\d+)$/, async (ctx) => {
+    const optionIndex = parseInt(ctx.match[1], 10);
+    const routing = getRoutingFromMessageMap(ctx.callbackQuery?.message?.message_id, getPreferredTargetId());
+
+    try {
+        await ensureRoutingThreadActive(routing);
+        const res = await interactWithModal(CDP_PORT, { action: 'toggle', optionIndex }, routing.targetId);
+        const resolvedTargetId = res.targetId || routing.targetId;
+        if (!res.ok) {
+            return await ctx.answerCbQuery(t('error.modal_active'), { show_alert: true }).catch(() => {});
+        }
+        await ctx.answerCbQuery(t('interactive_modal.option_toggled', { index: optionIndex })).catch(() => {});
+        if (res.modalState) {
+            await updateModalMessageInPlace(ctx, resolvedTargetId, res.modalState);
+        }
+    } catch (e) {
+        await ctx.answerCbQuery(e.message, { show_alert: true }).catch(() => {});
+    }
+});
+
+// Multi-question navigation & multi-select Continue/Submit/Skip/Prev handler
+bot.action(/^qact_(continue|prev|skip)$/, async (ctx) => {
+    const action = ctx.match[1];
+    const routing = getRoutingFromMessageMap(ctx.callbackQuery?.message?.message_id, getPreferredTargetId());
+
+    try {
+        await ensureRoutingThreadActive(routing);
+        const res = await interactWithModal(CDP_PORT, { action }, routing.targetId);
+        const resolvedTargetId = res.targetId || routing.targetId;
+
+        if (!res.ok) {
+            if (res.reason === 'selection_required') {
+                return await ctx.answerCbQuery(t('interactive_modal.select_at_least_one'), { show_alert: true }).catch(() => {});
+            }
+            return await ctx.answerCbQuery(t('error.modal_active'), { show_alert: true }).catch(() => {});
+        }
+
+        await ctx.answerCbQuery().catch(() => {});
+
+        // Still on another question in the questionnaire (e.g. [1/3] -> [2/3] or [2/3] -> [1/3])
+        if (res.modalState) {
+            return await updateModalMessageInPlace(ctx, resolvedTargetId, res.modalState);
+        }
+
+        // Final question submitted — mark bubble and wait for agent response
+        if (ctx.callbackQuery?.message) {
+            await ctx.editMessageReplyMarkup({
+                inline_keyboard: [[{ text: t('interactive_modal.submitted'), callback_data: 'noop' }]]
+            }).catch(() => {});
+        }
+        awaitAndSendPostModalAgentResponse(ctx, resolvedTargetId, routing.threadName, '');
+    } catch (e) {
+        await ctx.answerCbQuery(e.message, { show_alert: true }).catch(() => {});
+    }
+});
+
+// Single-select option & Confirm/Reject modal handler (also upgrades legacy ans_N buttons on multi-select cards)
+bot.action(/^ans_(.+)$/, async (ctx) => {
+    const answer = ctx.match[1];
+    const routing = getRoutingFromMessageMap(ctx.callbackQuery?.message?.message_id, getPreferredTargetId());
+
+    try {
+        await ensureRoutingThreadActive(routing);
+
+        // Numeric option button (ans_1, ans_2, ...)
+        if (/^\d+$/.test(answer)) {
+            const optionIndex = parseInt(answer, 10);
+            const liveModal = await getInteractiveModalState(CDP_PORT, routing.targetId).catch(() => null);
+
+            // If this is a Multi-select question (e.g. an older ans_N button already in Telegram),
+            // toggle the checkbox and upgrade the message in-place to the multi-select keyboard!
+            if (liveModal && liveModal.isMultiSelect) {
+                const toggleRes = await interactWithModal(CDP_PORT, { action: 'toggle', optionIndex }, routing.targetId);
+                const resolvedTargetId = toggleRes.targetId || routing.targetId;
+                if (!toggleRes.ok) {
+                    return await ctx.answerCbQuery(t('error.modal_active'), { show_alert: true }).catch(() => {});
+                }
+                await ctx.answerCbQuery(t('interactive_modal.option_toggled', { index: optionIndex })).catch(() => {});
+                if (toggleRes.modalState) {
+                    await updateModalMessageInPlace(ctx, resolvedTargetId, toggleRes.modalState);
+                }
+                return;
+            }
+
+            const selRes = await interactWithModal(
+                CDP_PORT,
+                { action: 'select_and_continue', optionIndices: [optionIndex] },
+                routing.targetId
+            );
+            const resolvedTargetId = selRes.targetId || routing.targetId;
+
+            if (selRes.ok) {
+                await ctx.answerCbQuery(t('interactive_modal.answer_sent', { answer })).catch(() => {});
+                if (selRes.modalState) {
+                    // Advanced to the next question in a multi-question wizard (e.g. [2/3] -> [3/3])
+                    return await updateModalMessageInPlace(ctx, resolvedTargetId, selRes.modalState);
+                }
+                if (ctx.callbackQuery?.message) {
+                    await ctx.editMessageReplyMarkup({
+                        inline_keyboard: [[{ text: `✅ ${answer}`, callback_data: 'noop' }]]
+                    }).catch(() => {});
+                }
+                return awaitAndSendPostModalAgentResponse(ctx, resolvedTargetId, routing.threadName, answer);
+            }
+            if (selRes.reason && selRes.reason !== 'no_modal') {
+                await ctx.answerCbQuery(t('error.modal_active'), { show_alert: true }).catch(() => {});
+                return;
+            }
+        } else {
+            // Confirm / Reject buttons (ans_Onayla / ans_Reddet)
+            const lower = answer.toLowerCase();
+            const isReject = ['reddet', 'reject', 'hayır', 'no', 'skip', 'atla', 'iptal', 'cancel'].includes(lower);
+            const actRes = await interactWithModal(
+                CDP_PORT,
+                { action: isReject ? 'reject' : 'confirm' },
+                routing.targetId
+            );
+            const resolvedTargetId = actRes.targetId || routing.targetId;
+            if (actRes.ok) {
+                await ctx.answerCbQuery(t('interactive_modal.answer_sent', { answer })).catch(() => {});
+                if (actRes.modalState) {
+                    return await updateModalMessageInPlace(ctx, resolvedTargetId, actRes.modalState);
+                }
+                if (ctx.callbackQuery?.message) {
+                    await ctx.editMessageReplyMarkup({
+                        inline_keyboard: [[{ text: `✅ ${answer}`, callback_data: 'noop' }]]
+                    }).catch(() => {});
+                }
+                return awaitAndSendPostModalAgentResponse(ctx, resolvedTargetId, routing.threadName, answer);
+            }
+        }
+
+        // Fallback when modal already closed: send via CDP normally
+        await ctx.answerCbQuery(t('interactive_modal.answer_sent', { answer })).catch(() => {});
+        if (ctx.callbackQuery?.message) {
+            await ctx.editMessageReplyMarkup({
+                inline_keyboard: [[{ text: `✅ ${answer}`, callback_data: 'noop' }]]
+            }).catch(() => {});
+        }
+        const sentTarget = await sendViaCDP(answer, CDP_PORT, routing.targetId);
+        if (sentTarget === 'INVALID_MODAL_OPTION') {
+            return await ctx.reply(t('error.modal_active'));
+        }
+        const finalTargetId = typeof sentTarget === 'string' ? sentTarget : routing.targetId;
+        awaitAndSendPostModalAgentResponse(ctx, finalTargetId, routing.threadName, answer);
+    } catch (e) {
+        ctx.reply(t('error.general_error', { error: e.message })).catch(() => {});
+    }
 });
 
 let isAgentBusy = false;
@@ -5303,20 +5538,23 @@ let isAgentBusy = false;
         if (ctx.message.text.startsWith('/') && KNOWN_BOT_COMMANDS.has(firstWord)) {
             return next();
         }
-    let query = ctx.message.text;
-    
-    let explicitTargetId = null;
-    let explicitThreadName = null;
+    const rawUserText = ctx.message.text;
+    let quotedPrefix = "";
+    const replyRouting = ctx.message.reply_to_message
+        ? getRoutingFromMessageMap(ctx.message.reply_to_message.message_id, null)
+        : { targetId: null, threadName: null, threadId: null, workspaceName: null };
+
+    let explicitTargetId = replyRouting.targetId;
+    const explicitThreadName = replyRouting.threadName;
     if (ctx.message.reply_to_message) {
-        const val = messageTargetMap.get(ctx.message.reply_to_message.message_id);
-        if (typeof val === 'string') explicitTargetId = val;
-        else if (val) { explicitTargetId = val.targetId; explicitThreadName = val.threadName; }
-        
-        query = extractQuotedContext(ctx) + query;
+        quotedPrefix = extractQuotedContext(ctx);
     }
     if (!explicitTargetId && ctx.message.reply_to_message?.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data?.startsWith('focus_')) {
         explicitTargetId = ctx.message.reply_to_message.reply_markup.inline_keyboard[0][0].callback_data.replace('focus_', '');
+        replyRouting.targetId = explicitTargetId;
     }
+
+    let query = quotedPrefix ? (quotedPrefix + rawUserText) : rawUserText;
 
     // Work Orders: check user activity and queue only if Standalone single-window backend is busy
     if (workOrdersManager) {
@@ -5341,8 +5579,12 @@ let isAgentBusy = false;
     // If agent is already processing, just send the follow-up message without starting a new wait loop
     if (isAgentBusy) {
         try {
-            if (explicitThreadName) await switchAgentThread(CDP_PORT, explicitThreadName).catch(()=>{});
-            await sendViaCDPWithRecovery(query, explicitTargetId);
+            await ensureRoutingThreadActive(replyRouting);
+            const liveModal = quotedPrefix
+                ? await getInteractiveModalState(CDP_PORT, explicitTargetId).catch(() => null)
+                : null;
+            const followUpText = liveModal ? stripReplyContextForModal(rawUserText) : query;
+            await sendViaCDPWithRecovery(followUpText, explicitTargetId);
             setReaction(ctx, REACTION.THINKING).catch(() => {});
         } catch (err) {
             ctx.reply(t('ask.headless_error', { error: err.message })).catch(() => {});
@@ -5355,7 +5597,12 @@ let isAgentBusy = false;
     // Fire-and-forget: don't block Telegraf's update loop so other commands remain responsive
     (async () => {
         try {
-            if (explicitThreadName) await switchAgentThread(CDP_PORT, explicitThreadName).catch(()=>{});
+            await ensureRoutingThreadActive(replyRouting);
+            const liveModal = quotedPrefix
+                ? await getInteractiveModalState(CDP_PORT, explicitTargetId).catch(() => null)
+                : null;
+            const queryToSend = liveModal ? stripReplyContextForModal(rawUserText) : query;
+
             let targetId = explicitTargetId;
             let text = "";
             let interactiveButtons = null;
@@ -5363,7 +5610,7 @@ let isAgentBusy = false;
             isAgentBusy = true;
             if (global.__taskWatcher) global.__taskWatcher.setBusy(true);
             try {
-                const result = await sendViaCDPWithRecovery(query, explicitTargetId);
+                const result = await sendViaCDPWithRecovery(queryToSend, explicitTargetId);
                 if (typeof result === 'string') {
                     targetId = result;
                 } else if (result && result.targetId) {
@@ -5388,7 +5635,7 @@ let isAgentBusy = false;
                     text = typeof _latestRes === 'string' ? _latestRes : _latestRes.text;
                     interactiveButtons = typeof _latestRes === 'string' ? null : _latestRes.buttons;
                     
-                    text = stripQueryFromResponse(text, query);
+                    text = stripQueryFromResponse(text, queryToSend);
                 } else {
                     return await ctx.reply(t('ask.timeout'));
                 }
@@ -5398,12 +5645,7 @@ let isAgentBusy = false;
                 const buttons = interactiveButtons ? interactiveButtons : await buildMainMenu(null, null, targetId);
                 
                 const sentIds = await sendBotMessage(ctx, text, header, buttons, ctx.message.message_id);
-                if (sentIds && sentIds.length > 0 && targetId) {
-                    const activeInfo = await getActiveThreadInfo(CDP_PORT, targetId).catch(() => null);
-                    const currentThreadName = activeInfo ? activeInfo.name : null;
-                    sentIds.forEach(id => messageTargetMap.set(id, { targetId, threadName: currentThreadName }));
-                    saveMessageTargetMap(messageTargetMap);
-                }
+                await recordMessageTargetEntries(sentIds, targetId);
             } finally {
                 isAgentBusy = false;
                 if (global.__taskWatcher) {
@@ -5427,12 +5669,17 @@ let isAgentBusy = false;
 
 const mediaGroupCache = new Map();
 
-async function processAgentRequest(ctx, query, explicitTargetId, explicitThreadName, originalCaption) {
+async function processAgentRequest(ctx, query, explicitTargetId, explicitThreadName, originalCaption, explicitThreadId = null, explicitWorkspaceName = null) {
     isAgentBusy = true;
     if (global.__taskWatcher) global.__taskWatcher.setBusy(true);
     try {
         setReaction(ctx, REACTION.THINKING).catch(() => {});
-        if (explicitThreadName) await switchAgentThread(CDP_PORT, explicitThreadName).catch(()=>{});
+        await ensureRoutingThreadActive({
+            targetId: explicitTargetId,
+            threadName: explicitThreadName,
+            threadId: explicitThreadId,
+            workspaceName: explicitWorkspaceName,
+        });
         const result = await sendViaCDPWithRecovery(query, explicitTargetId);
         let targetId = typeof result === 'string' ? result : (result?.targetId || explicitTargetId);
         
@@ -5462,12 +5709,7 @@ async function processAgentRequest(ctx, query, explicitTargetId, explicitThreadN
             const buttons = interactiveButtons ? interactiveButtons : await buildMainMenu(null, null, targetId);
             
             const sentIds = await sendBotMessage(ctx, text, header, buttons, ctx.message.message_id);
-            if (sentIds && sentIds.length > 0 && targetId) {
-                const activeInfo = await getActiveThreadInfo(CDP_PORT, targetId).catch(() => null);
-                const currentThreadName = activeInfo ? activeInfo.name : null;
-                sentIds.forEach(id => messageTargetMap.set(id, { targetId, threadName: currentThreadName }));
-                saveMessageTargetMap(messageTargetMap);
-            }
+            await recordMessageTargetEntries(sentIds, targetId);
         } else {
             await ctx.reply(t('ask.timeout'));
         }
@@ -5701,6 +5943,18 @@ async function init() {
             console.log(`[TaskWatcher] 📬 Proactive notification (${type}, conv: ${conversationId?.substring(0, 8)}, ${text.length} chars)`);
 
             let processedText = text;
+            let questionReplyMarkup = null;
+            if (type === 'agent_proactive_question') {
+                await new Promise(r => setTimeout(r, 400));
+                const latestRes = await getFullLatestResponse(CDP_PORT, null, null, false).catch(() => null);
+                if (latestRes && typeof latestRes === 'object') {
+                    if (latestRes.text) processedText = latestRes.text;
+                    if (latestRes.buttons && latestRes.buttons.reply_markup) {
+                        questionReplyMarkup = latestRes.buttons.reply_markup;
+                    }
+                }
+            }
+
             let tableImages = [];
             if (isTableImageRenderingEnabled() && processedText && processedText.includes('|')) {
                 try {
@@ -5720,6 +5974,7 @@ async function init() {
             const chunks = splitTelegramHtmlChunks(fullHtml, 3500);
             if (chunks.length === 0 && tableImages.length === 0) return;
             const isFeedback = type === 'agent_proactive_feedback';
+            const isInteractiveQuestion = type === 'agent_proactive_question' && !!questionReplyMarkup;
 
             for (const chatId of ALLOWED_CHAT_IDS) {
                 try {
@@ -5727,10 +5982,10 @@ async function init() {
                     const now = Date.now();
 
                     // If we have a recent message and the notification fits in a single chunk (and has no table images), try to edit it
-                    // BUT: never overwrite a feedback message (with Proceed/Cancel) with a plain notification
-                    if (tableImages.length === 0 && chunks.length === 1 && existing && (now - existing.timestamp) < PROACTIVE_RESET_MS) {
+                    // BUT: never overwrite a feedback or interactive question message with a plain notification
+                    if (!isInteractiveQuestion && tableImages.length === 0 && chunks.length === 1 && existing && (now - existing.timestamp) < PROACTIVE_RESET_MS) {
                         if (existing.hasFeedback && !isFeedback) {
-                            console.log(`[TaskWatcher] Existing msg ${existing.messageId} has Proceed/Cancel buttons — sending new msg instead of overwriting`);
+                            console.log(`[TaskWatcher] Existing msg ${existing.messageId} has interactive buttons — sending new msg instead of overwriting`);
                         } else {
                             try {
                                 const opts = { parse_mode: 'HTML' };
@@ -5759,7 +6014,9 @@ async function init() {
                     }
 
                     let replyMarkup = undefined;
-                    if (type === 'agent_proactive_feedback') {
+                    if (isInteractiveQuestion) {
+                        replyMarkup = questionReplyMarkup;
+                    } else if (type === 'agent_proactive_feedback') {
                         replyMarkup = {
                             inline_keyboard: [
                                 [
@@ -5809,8 +6066,18 @@ async function init() {
                         }
                     }
 
+                    if (lastSent && isInteractiveQuestion) {
+                        messageTargetMap.set(lastSent.message_id, {
+                            targetId: getPreferredTargetId() || null,
+                            threadName: null,
+                            threadId: conversationId || getLastResolvedThreadId() || null,
+                            workspaceName: null,
+                        });
+                        saveMessageTargetMap(messageTargetMap);
+                    }
+
                     if (lastSent && tableImages.length === 0) {
-                        proactiveMessageIds.set(chatId, { messageId: lastSent.message_id, timestamp: now, hasFeedback: isFeedback });
+                        proactiveMessageIds.set(chatId, { messageId: lastSent.message_id, timestamp: now, hasFeedback: isFeedback || isInteractiveQuestion });
                         console.log(`[TaskWatcher] Sent notification (${chunks.length} chunk(s)), last msg ${lastSent.message_id}`);
                     } else {
                         proactiveMessageIds.delete(chatId);
