@@ -43,6 +43,7 @@ const DriverFactory = require('./drivers');
 const { isDeskTarget } = require('./work_orders/desks');
 const { formatModalPrompt, extractModalStateInPage, interactWithModalInPage } = require('./modal_utils');
 const { sameModelIgnoringVersion } = require('./model_utils');
+const uiLock = require('./ui_lock');
 const SUBMIT_ACTION_TEXTS = [
     'submit', 'send', 'send message', 'gönder',
     '提交', '发送', '发送消息'
@@ -1332,12 +1333,15 @@ async function waitForAgentResponse(port, timeoutMs = 450000, onProgress = null,
     const GRACE_PERIOD_MS = 5000; // Wait at least 5s before accepting idle — gives IDE time to start generating
 
     while (Date.now() - startTime < timeoutMs) {
+        // Look at the screen only while no topic has another chat in front
+        const releaseScreen = await uiLock.enterShared();
         // Re-fetch targets on each iteration to avoid stale WebSocket connections
         let candidates;
         try {
             const raw = await resolveTargets(port, true, { specificTargetId });
             candidates = filterTargetsById(raw, specificTargetId);
         } catch(e) {
+            releaseScreen();
             await new Promise(r => setTimeout(r, 2000));
             continue;
         }
@@ -1421,6 +1425,7 @@ async function waitForAgentResponse(port, timeoutMs = 450000, onProgress = null,
                 }
             } catch(e) { console.debug(`[waitForAgent] target ${target.title}: ${e.message}`); }
         }
+        releaseScreen();
         
         // Debug: log state every ~10 seconds
         const loopElapsed = Date.now() - startTime;
@@ -2935,6 +2940,55 @@ async function readAppState(port, body) {
     return null;
 }
 
+async function evaluateInApp(port, expression) {
+    const [target] = await resolveTargets(port, true);
+    if (!target) return null;
+    const client = await withTimeout(CDP({ target: target.webSocketDebuggerUrl }), 3000, 'CDP connect timeout');
+    try {
+        await client.Runtime.enable();
+        const res = await withTimeout(client.Runtime.evaluate({ expression, awaitPromise: true, returnByValue: true }), 5000, 'Evaluate timeout');
+        return res?.result?.value ?? null;
+    } finally {
+        try { await client.close(); } catch (_) {}
+    }
+}
+
+/** What the window shows: { path, search, threadId }. threadId is null on the "new chat" screen. */
+async function getScreen(port) {
+    const raw = await evaluateInApp(port, `JSON.stringify({ path: location.pathname, search: location.search })`);
+    if (!raw) return null;
+    const screen = JSON.parse(raw);
+    const m = screen.path.match(/\/c\/([0-9a-f-]{36})/i);
+    return { ...screen, threadId: m ? m[1] : null };
+}
+
+/** Bring back a screen read with getScreen, without reloading the page. */
+async function goToScreen(port, screen) {
+    return evaluateInApp(port, `(async () => {
+        const root = document.getElementById("root");
+        const fk = root && Object.keys(root).find(k => k.startsWith("__reactContainer") || k.startsWith("__reactFiber"));
+        const seen = new Set();
+        const q = [root && fk ? root[fk] : null];
+        let steps = 0;
+        while (q.length && steps++ < 6000) {
+            const n = q.shift();
+            if (!n || seen.has(n)) continue;
+            seen.add(n);
+            const v = n.memoizedProps && n.memoizedProps.value;
+            if (v && typeof v === "object" && typeof v.navigate === "function" && typeof v.buildLocation === "function") {
+                await v.navigate({
+                    to: ${JSON.stringify(screen.path)},
+                    search: Object.fromEntries(new URLSearchParams(${JSON.stringify(screen.search || '')})),
+                });
+                return true;
+            }
+            if (n.child) q.push(n.child);
+            if (n.sibling) q.push(n.sibling);
+        }
+        return false;
+    })()`);
+}
+
 /** Labels of all enabled models, e.g. ["Gemini Carbon (High)", ...], without opening the model menu. */
 async function getModelLabels(port) {
     const labels = await readAppState(port, `
@@ -3517,6 +3571,8 @@ module.exports = {
     selectModel,
     getModelLabels,
     readAppState,
+    getScreen,
+    goToScreen,
     getCurrentModel,
     getCurrentPermissionMode,
     selectPermissionMode,

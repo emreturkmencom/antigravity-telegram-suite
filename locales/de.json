@@ -146,6 +146,7 @@
     "expired": "❌ Sitzung abgelaufen, tippe /file, um neu zu starten."
   },
   "menu": {
+    "topics_desc": "Ein Thema pro angeheftetem Chat (on / off)",
     "updated": "✅ Menü aktualisiert! Du findest es über das ☰-Menü unten links.",
     "help_desc": "Zeigt alle verfügbaren Befehle an",
     "ask_desc": "Stelle dem Agenten eine Frage",
@@ -645,5 +646,27 @@
   "table": {
     "image_placeholder": "📊 [Tabelle {index} als Bild angehängt]",
     "image_caption": "📊 <b>Tabelle {index}</b>{title}"
+  },
+  "topics": {
+    "status_on": "🧵 Themen sind AN ({count}).\nJeder in Antigravity angeheftete Chat bekommt hier ein eigenes Thema. Andere Chats bleiben im Hauptchat.\nAusschalten: /topics off",
+    "status_off": "🧵 Themen sind AUS.\nWenn sie an sind, bekommt jeder in Antigravity angeheftete Chat hier ein eigenes Thema, und du kannst einen nutzen, während ein anderer arbeitet.\nEinschalten: /topics on",
+    "private_only": "🧵 Themen funktionieren nur im privaten Chat mit dem Bot, nicht in Gruppen.",
+    "settings_failed": "⚠️ Themen konnten in Telegram nicht aktiviert werden: {error}\nIn BotFather aktivieren: Bot Settings.",
+    "create_failed": "⚠️ Ein Thema konnte nicht erstellt werden: {error}\nIch versuche es weiter.",
+    "intro": "📌 {name}\n📁 {workspace}\n\nWas du hier schreibst, geht nur an diesen Chat. Text, Fotos und Sprache sowie /latest und /stop funktionieren.",
+    "main_chat_only": "{command} funktioniert nur im Hauptchat. Hier gehen Text, Fotos, Sprache, /latest und /stop.",
+    "off_note": "🧵 Themen sind aus, die Nachricht wurde nicht gesendet. Schreibe im Hauptchat oder schalte sie dort mit /topics on ein.",
+    "unpinned_ask": "📍 Dieser Chat ist in Antigravity nicht mehr angeheftet. Thema löschen? Der Chat selbst bleibt in Antigravity.",
+    "btn_delete": "🗑 Thema löschen",
+    "btn_keep": "Behalten",
+    "kept": "✅ Thema bleibt",
+    "not_confirmed": "⚠️ Ich konnte nicht bestätigen, dass die Nachricht im Chat angekommen ist. Bitte in Antigravity prüfen, bevor du sie erneut sendest.",
+    "chat_missing": "Dieser Chat konnte in Antigravity nicht geöffnet werden. Vielleicht wurde er gelöscht.",
+    "needs_agent_app": "Themen funktionieren mit der Antigravity-App, nicht mit der IDE. Wechsle im Hauptchat mit /app zurück.",
+    "card_in_app": "⏳ Dieser Chat wartet auf eine Freigabe, die ich hier nicht zeigen kann. Bitte in Antigravity beantworten.",
+    "card_closed": "Diese Frage ist nicht mehr offen.",
+    "card_changed": "Die Frage hat sich geändert. Bitte beantworte die neue.",
+    "agent_error": "⚠️ Der Agent hat mit einem Fehler gestoppt: {error}",
+    "error": "❌ {error}"
   }
 }

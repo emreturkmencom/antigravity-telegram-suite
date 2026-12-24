@@ -146,6 +146,7 @@
     "expired": "❌ Session expirée, tapez /file pour recommencer."
   },
   "menu": {
+    "topics_desc": "Un sujet par discussion épinglée (on / off)",
     "updated": "✅ Menu mis à jour ! Vous pouvez le voir depuis le menu ☰ en bas à gauche.",
     "help_desc": "Afficher toutes les commandes disponibles",
     "ask_desc": "Poser une question à l'agent",
@@ -645,5 +646,27 @@
   "table": {
     "image_placeholder": "📊 [Tableau {index} joint en image]",
     "image_caption": "📊 <b>Tableau {index}</b>{title}"
+  },
+  "topics": {
+    "status_on": "🧵 Les sujets sont ACTIVÉS ({count}).\nChaque discussion épinglée dans Antigravity a son propre sujet ici. Les autres restent dans le chat principal.\nDésactiver : /topics off",
+    "status_off": "🧵 Les sujets sont DÉSACTIVÉS.\nUne fois activés, chaque discussion épinglée dans Antigravity a son propre sujet ici, et vous pouvez en utiliser une pendant qu'une autre travaille.\nActiver : /topics on",
+    "private_only": "🧵 Les sujets ne fonctionnent que dans le chat privé avec le bot, pas dans un groupe.",
+    "settings_failed": "⚠️ Impossible d'activer les sujets dans Telegram : {error}\nActivez-les dans BotFather : Bot Settings.",
+    "create_failed": "⚠️ Impossible de créer un sujet : {error}\nJe continue d'essayer.",
+    "intro": "📌 {name}\n📁 {workspace}\n\nCe que vous écrivez ici va uniquement à cette discussion. Texte, photos et voix fonctionnent, ainsi que /latest et /stop.",
+    "main_chat_only": "{command} ne fonctionne que dans le chat principal. Ici : texte, photos, voix, /latest et /stop.",
+    "off_note": "🧵 Les sujets sont désactivés, ce message n'a pas été envoyé. Écrivez dans le chat principal ou activez-les avec /topics on.",
+    "unpinned_ask": "📍 Cette discussion n'est plus épinglée dans Antigravity. Supprimer ce sujet ? La discussion reste dans Antigravity.",
+    "btn_delete": "🗑 Supprimer le sujet",
+    "btn_keep": "Garder",
+    "kept": "✅ Le sujet reste",
+    "not_confirmed": "⚠️ Je n'ai pas pu confirmer que votre message est arrivé. Vérifiez dans Antigravity avant de le renvoyer.",
+    "chat_missing": "Cette discussion n'a pas pu être ouverte dans Antigravity. Elle a peut-être été supprimée.",
+    "needs_agent_app": "Les sujets fonctionnent avec l'app Antigravity, pas avec l'IDE. Revenez-y avec /app dans le chat principal.",
+    "card_in_app": "⏳ Cette discussion attend une approbation que je ne peux pas afficher ici. Répondez dans Antigravity.",
+    "card_closed": "Cette question n'est plus ouverte.",
+    "card_changed": "La question a changé. Répondez à la nouvelle.",
+    "agent_error": "⚠️ L'agent s'est arrêté sur une erreur : {error}",
+    "error": "❌ {error}"
   }
 }

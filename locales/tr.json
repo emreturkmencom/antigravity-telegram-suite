@@ -146,6 +146,7 @@
     "expired": "❌ Oturum süresi doldu, /file yazarak tekrar başlatın."
   },
   "menu": {
+    "topics_desc": "Sabitlenen her sohbete ayrı konu (on / off)",
     "updated": "✅ Menü güncellendi! Sol alttaki ☰ menüsünden görebilirsiniz.",
     "help_desc": "Tüm komutların listesini gösterir",
     "ask_desc": "Sorunuzu ajana iletir",
@@ -645,5 +646,27 @@
   "table": {
     "image_placeholder": "📊 [Tablo {index} görsel olarak eklendi]",
     "image_caption": "📊 <b>Tablo {index}</b>{title}"
+  },
+  "topics": {
+    "status_on": "🧵 Konular AÇIK ({count}).\nAntigravity'de sabitlediğin her sohbet burada kendi konusunu alır. Sabit olmayanlar ana sohbette kalır.\nKapatmak için: /topics off",
+    "status_off": "🧵 Konular KAPALI.\nAçınca Antigravity'de sabitlediğin her sohbet burada kendi konusunu alır ve biri çalışırken diğerini kullanabilirsin.\nAçmak için: /topics on",
+    "private_only": "🧵 Konular yalnızca botla özel sohbette çalışır, grupta çalışmaz.",
+    "settings_failed": "⚠️ Konular Telegram'da açılamadı: {error}\nBotFather'dan açabilirsin: Bot Settings.",
+    "create_failed": "⚠️ Konu açılamadı: {error}\nDenemeye devam edeceğim.",
+    "intro": "📌 {name}\n📁 {workspace}\n\nBuraya yazdıkların yalnızca bu sohbete gider. Yazı, fotoğraf ve ses ile /latest ve /stop çalışır.",
+    "main_chat_only": "{command} yalnızca ana sohbette çalışır. Burada yazı, fotoğraf, ses, /latest ve /stop kullanabilirsin.",
+    "off_note": "🧵 Konular kapalı, bu mesaj gönderilmedi. Ana sohbete yazabilir ya da orada /topics on ile konuları açabilirsin.",
+    "unpinned_ask": "📍 Bu sohbet Antigravity'de artık sabit değil. Konu silinsin mi? Sohbetin kendisi Antigravity'de kalır.",
+    "btn_delete": "🗑 Konuyu sil",
+    "btn_keep": "Kalsın",
+    "kept": "✅ Konu kaldı",
+    "not_confirmed": "⚠️ Mesajının sohbete ulaştığını doğrulayamadım. Yeniden göndermeden önce Antigravity'den kontrol et.",
+    "chat_missing": "Bu sohbet Antigravity'de açılamadı. Silinmiş olabilir.",
+    "needs_agent_app": "Konular Antigravity uygulamasıyla çalışır, IDE ile çalışmaz. Ana sohbette /app ile uygulamaya geri dönebilirsin.",
+    "card_in_app": "⏳ Bu sohbet, burada gösteremediğim bir onay bekliyor. Antigravity'den cevaplaman gerekiyor.",
+    "card_closed": "Bu soru artık açık değil.",
+    "card_changed": "Soru değişti. Lütfen yenisini cevapla.",
+    "agent_error": "⚠️ Ajan bir hatayla durdu: {error}",
+    "error": "❌ {error}"
   }
 }

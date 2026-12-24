@@ -35,6 +35,7 @@ Send messages, switch AI models, manage workspaces, take screenshots, and orches
 | 🪟 **Multi-Window Support** | Route commands to a specific IDE window when multiple are open |
 | 👥 **Multi-User** | Share bot control with your team via comma-separated Chat IDs |
 | 💬 **Interactive Chat Threads** | Interactive button UI with recent chats, project folders, fast search (`/agents <keyword>`), and instant UUID switching |
+| 🧵 **Topics for Pinned Chats** | Optional (`/topics on`): every chat you pin in Antigravity gets its own Telegram topic, so you can use one chat while another is working |
 | ⚡ **Auto-Accept** | Automatically click Run, Accept, Allow, Continue buttons via a DOM MutationObserver |
 | 🚀 **Permission Modes** | Switch Antigravity native permission modes (`🚀 Turbo`, `⚡ Auto`, `🛡️ Default`, `🔒 Review`) via `/mode` or `/turbo` |
 | 🎯 **Goal Mode** | Autonomous long-running tasks — agent works until the goal is fully achieved |
@@ -234,6 +235,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 | `/file` | Browse & download project files |
 | `/artifacts` | List and download artifacts from the current thread |
 | `/autoaccept` | Toggle auto-accept (on / off / status) |
+| `/topics` | Give every pinned chat its own Telegram topic (`/topics on`, `/topics off`) |
 | `/telegraph` | Toggle Telegraph artifact publishing (on / off / status & wipe buttons) |
 | `/cleartelegraph` | Wipe published Telegraph pages and replace with redaction notices |
 | `/lang` | Switch display language |
@@ -319,6 +321,8 @@ antigravity-telegram-suite/
 │   ├── cdp_controller.js      # Chrome DevTools Protocol communication
 │   ├── autoaccept.js          # Auto-accept button clicker via CDP MutationObserver
 │   ├── task_watcher.js        # Proactive notification watcher (transcript.jsonl monitor)
+│   ├── topics.js              # One Telegram topic per pinned chat (off by default)
+│   ├── ui_lock.js             # Lets a topic use the app window alone for a few seconds
 │   ├── updater.js             # Self-update module (git pull + pm2 restart)
 │   ├── ui_locators.js         # DOM element locators for IDE/Agent UI interaction
 │   ├── i18n.js                # Internationalization module

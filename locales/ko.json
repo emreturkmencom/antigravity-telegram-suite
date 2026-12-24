@@ -204,6 +204,7 @@
     "refreshed": "🔄 업데이트됨!"
   },
   "menu": {
+    "topics_desc": "고정한 대화마다 토픽 하나 (on / off)",
     "agents_desc": "최근 채팅 스레드 목록 및 전환",
     "app_desc": "활성 애플리케이션 선택",
     "artifacts_desc": "현재 스레드의 아티팩트 목록",
@@ -645,5 +646,27 @@
   "table": {
     "image_placeholder": "📊 [표 {index} 이미지로 첨부됨]",
     "image_caption": "📊 <b>표 {index}</b>{title}"
+  },
+  "topics": {
+    "status_on": "🧵 토픽이 켜져 있습니다 ({count}).\nAntigravity에서 고정한 대화마다 여기에 토픽이 생깁니다. 고정하지 않은 대화는 기본 채팅에 남습니다.\n끄기: /topics off",
+    "status_off": "🧵 토픽이 꺼져 있습니다.\n켜면 Antigravity에서 고정한 대화마다 토픽이 생기고, 하나가 작업하는 동안 다른 대화를 사용할 수 있습니다.\n켜기: /topics on",
+    "private_only": "🧵 토픽은 그룹이 아닌 봇과의 개인 채팅에서만 작동합니다.",
+    "settings_failed": "⚠️ 텔레그램에서 토픽을 켤 수 없습니다: {error}\nBotFather에서 켜세요: Bot Settings.",
+    "create_failed": "⚠️ 토픽을 만들 수 없습니다: {error}\n계속 시도하겠습니다.",
+    "intro": "📌 {name}\n📁 {workspace}\n\n여기에 쓰는 내용은 이 대화로만 전달됩니다. 텍스트, 사진, 음성과 /latest, /stop을 사용할 수 있습니다.",
+    "main_chat_only": "{command}은(는) 기본 채팅에서만 작동합니다. 여기서는 텍스트, 사진, 음성, /latest, /stop을 사용할 수 있습니다.",
+    "off_note": "🧵 토픽이 꺼져 있어 메시지가 전송되지 않았습니다. 기본 채팅에 쓰거나 거기서 /topics on으로 켜세요.",
+    "unpinned_ask": "📍 이 대화는 Antigravity에서 더 이상 고정되어 있지 않습니다. 토픽을 삭제할까요? 대화는 Antigravity에 남습니다.",
+    "btn_delete": "🗑 토픽 삭제",
+    "btn_keep": "유지",
+    "kept": "✅ 토픽 유지됨",
+    "not_confirmed": "⚠️ 메시지가 대화에 도착했는지 확인하지 못했습니다. 다시 보내기 전에 Antigravity에서 확인하세요.",
+    "chat_missing": "Antigravity에서 이 대화를 열 수 없습니다. 삭제되었을 수 있습니다.",
+    "needs_agent_app": "토픽은 IDE가 아닌 Antigravity 앱에서 작동합니다. 기본 채팅에서 /app으로 다시 전환하세요.",
+    "card_in_app": "⏳ 이 대화는 여기에 표시할 수 없는 승인을 기다리고 있습니다. Antigravity에서 응답하세요.",
+    "card_closed": "이 질문은 더 이상 열려 있지 않습니다.",
+    "card_changed": "질문이 바뀌었습니다. 새 질문에 답해 주세요.",
+    "agent_error": "⚠️ 에이전트가 오류로 중지되었습니다: {error}",
+    "error": "❌ {error}"
   }
 }

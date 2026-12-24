@@ -35,6 +35,7 @@ Telefonunuzdan veya terminalinizden mesaj gönderin, AI modellerini değiştirin
 | 🪟 **Çoklu Pencere Desteği** | Birden fazla IDE açıkken komutları belirli bir pencereye yönlendirin |
 | 👥 **Çoklu Kullanıcı (Multi-User)** | Virgülle ayrılmış Chat ID'leri ile botunuzu ekibinizle paylaşın |
 | 💬 **İnteraktif Sohbet Yönetimi** | Son sohbetler, proje klasörleri, hızlı arama (`/agents <kelime>`) ve 2ms anında geçiş butonları |
+| 🧵 **Sabit Sohbetlere Konu** | İsteğe bağlı (`/topics on`): Antigravity'de sabitlediğiniz her sohbet Telegram'da kendi konusunu alır, biri çalışırken diğerini kullanabilirsiniz |
 | ⚡ **Oto-Onay (Auto-Accept)** | DOM MutationObserver ile Run, Accept, Allow butonlarına otomatik tıklayın |
 | 🚀 **İzin Modları** | Antigravity yerel izin modları (`🚀 Turbo`, `⚡ Auto`, `🛡️ Default`, `🔒 Review`) arasında `/mode` veya `/turbo` ile geçiş yapın |
 | 🎯 **Goal Modu** | Otonom uzun süreli görevler — ajan hedef tamamlanıncaya kadar çalışır |
@@ -213,6 +214,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 | `/file` | Proje dosyalarına göz atın ve indirin |
 | `/artifacts` | Mevcut sohbetteki artifact (dosya) çıktılarını listeler ve indirir |
 | `/autoaccept` | Oto-onay özelliğini yönetir (aç / kapat / durum) |
+| `/topics` | Sabitlenen her sohbete kendi Telegram konusunu verir (`/topics on`, `/topics off`) |
 | `/telegraph` | Telegraph yayınını aç/kapat (aç / kapat / durum ve silme butonları) |
 | `/cleartelegraph` | Yayınlanan Telegraph sayfalarını temizle ve kaldırma bildirimleriyle değiştir |
 | `/lang` | Görüntüleme dilini değiştirir |
