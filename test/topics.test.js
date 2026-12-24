@@ -72,6 +72,7 @@ function fakeApp(brainDir) {
             return 'target';
         },
         stopAgent: async () => { const id = onScreen(); const was = chats[id].status !== 1; app.busy(id, false); return was; },
+        captureFullIDEScreenshot: async () => Buffer.from(`png:${onScreen()}`),
         interactWithModal: async (port, spec) => {
             const c = chats[onScreen()];
             const q = c.questions?.[0];
@@ -133,7 +134,10 @@ function setup(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agts-topics-')), old
             try { return [(await ctx.reply(text, { ...(buttons || {}), ...(replyTo ? { replyTo } : {}) })).message_id]; } catch (_) { return []; }
         },
         isAgentApp: () => app.isAgent !== false,
-        isBotCommand: (c) => ['new', 'agents'].includes(c),
+        isBotCommand: (c) => ['new', 'agents', 'workspace'].includes(c),
+        isPassthroughCommand: (c) => ['quota', 'status', 'artifacts', 'model', 'mode', 'rename', 'unpin'].includes(c),
+        hasPendingFlow: old.hasPendingFlow,
+        keyboard: old.keyboard,
         quote: (ctx) => (ctx.message.quoted ? `[${ctx.message.quoted}] ` : ''),
     });
     let mid = 1;
@@ -472,6 +476,83 @@ const tests = {
         assert.strictEqual(readTurns(rows, '2').turns[0].answer, null);
         const m = questionToModal([{ question: 'Q', options: ['A (Recommended)', 'B'], multi: false }]);
         assert.deepStrictEqual(m.optionDetails.map(x => [x.text, x.recommended]), [['A', true], ['B', false]]);
+    },
+
+    async 'topic reply keyboard, screenshot, bottom buttons, and command passthrough'() {
+        const kbMarkup = { reply_markup: { keyboard: [['🧠 Gemini', '🚀 Turbo'], ['📸 Screen', '📦 Artifacts', '💬 Latest', '⏹ Stop']], resize_keyboard: true, is_persistent: true } };
+        let pendingRename = false;
+        const s = setup(undefined, {
+            keyboard: async () => kbMarkup,
+            hasPendingFlow: () => pendingRename,
+        });
+        s.app.add(A, 'Alpha', true);
+        s.app.add(B, 'Beta', true);
+        await s.topics.start();
+        await s.topics.tick();
+        const a = s.tg.topicNamed('Alpha');
+        const b = s.tg.topicNamed('Beta');
+
+        // 1. Intro message includes the persistent reply keyboard
+        const intros = s.tg.take();
+        assert.strictEqual(intros.length, 2);
+        assert.deepStrictEqual(intros[0].opts.reply_markup, kbMarkup.reply_markup);
+
+        // 2. /screenshot and 📸 button capture that topic's chat and restore the window
+        await s.write(a, '/screenshot');
+        let [photo] = s.tg.take();
+        assert.strictEqual(photo.kind, 'photo');
+        assert.strictEqual(photo.topic, a);
+        assert.strictEqual(photo.text.source.toString(), `png:${A}`);
+        assert.deepStrictEqual(photo.opts.reply_markup, kbMarkup.reply_markup);
+        assert.deepStrictEqual(s.app.screen, { path: '/', search: '?project=p1' });
+        assert.strictEqual(s.app.lastResolved, 'main-thread');
+
+        await s.write(b, '📸 Screen');
+        [photo] = s.tg.take();
+        assert.strictEqual(photo.topic, b);
+        assert.strictEqual(photo.text.source.toString(), `png:${B}`);
+
+        // 3. 💬 Latest and ⏹ Stop bottom buttons operate on that topic's chat
+        await s.write(a, '💬 Latest');
+        const [lat] = s.tg.take();
+        assert.strictEqual(lat.text, 'old answer');
+        assert.deepStrictEqual(lat.opts.reply_markup, kbMarkup.reply_markup);
+
+        await s.write(a, 'work');
+        assert.strictEqual(s.app.chats[A].status, 2);
+        await s.write(a, '⏹ Stop');
+        const [stopped] = s.tg.take();
+        assert.strictEqual(stopped.text, t('stop.stopped'));
+        assert.strictEqual(s.app.chats[A].status, 1);
+
+        // 4. Bot commands (/quota, /artifacts, /model) & menu emojis pass through to main handlers,
+        //    while main-chat switchers (/workspace) stay guarded and agent slash commands (/compact) go to the chat
+        assert.strictEqual((await s.write(a, '/quota')).passed, true);
+        assert.strictEqual((await s.write(a, '/artifacts')).passed, true);
+        assert.strictEqual((await s.write(a, '📦 Artifacts')).passed, true);
+        assert.strictEqual((await s.write(a, '🧠 Gemini')).passed, true);
+        assert.strictEqual((await s.write(a, '🚀 Turbo')).passed, true);
+
+        assert.strictEqual((await s.write(a, '/workspace foo')).passed, false);
+        assert(s.tg.take().pop().text.includes('/workspace'));
+
+        await s.write(b, '/compact');
+        assert.deepStrictEqual(s.app.sentTo.pop(), [B, '/compact']);
+
+        // 5. Pending interactive flow (e.g. /rename reply) passes through instead of going to the agent
+        pendingRename = true;
+        assert.strictEqual((await s.write(a, 'New Topic Title')).passed, true);
+        pendingRename = false;
+
+        // 6. chatOf, nameOf, and withChat helpers
+        assert.strictEqual(s.topics.chatOf({ chat: { id: CHAT }, message: { message_thread_id: a } }), A);
+        assert.strictEqual(s.topics.chatOf({ chat: { id: CHAT }, callbackQuery: { message: { message_thread_id: b } } }), B);
+        assert.strictEqual(s.topics.nameOf(A), 'Alpha');
+        const insideId = await s.topics.withChat(B, async () => s.app.screen.path);
+        assert.strictEqual(insideId, `/c/${B}`);
+        assert.strictEqual(s.app.screen.path, '/');
+
+        s.topics.stop();
     },
 };
 

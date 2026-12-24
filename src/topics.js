@@ -216,6 +216,13 @@ function createTopics(o) {
         return hit ? hit[0] : null;
     }
 
+    function chatOf(ctx) {
+        const msg = ctx?.callbackQuery ? ctx.callbackQuery.message : ctx?.message;
+        return byTopic(ctx?.chat?.id, msg?.message_thread_id);
+    }
+
+    const getKeyboard = async (id) => (o.keyboard ? Promise.resolve(o.keyboard(id)).catch(() => null) : null);
+
     // ---------- Telegram ----------
     async function patient(fn) {
         for (let attempt = 1; ; attempt++) {
@@ -350,14 +357,29 @@ function createTopics(o) {
             state.threads[id].awaiting = null;
             save();
         }
-        await ctx.reply(t(stopped ? 'stop.stopped' : 'stop.already_stopped'));
+        const kb = await getKeyboard(id);
+        await ctx.reply(t(stopped ? 'stop.stopped' : 'stop.already_stopped'), ...(kb ? [kb] : []));
     }
 
     async function latest(id, ctx) {
         const { lastText } = readTurns(rowsOf(id));
-        if (!lastText) return ctx.reply(t('latest.no_new'));
+        const kb = await getKeyboard(id);
+        if (!lastText) return ctx.reply(t('latest.no_new'), ...(kb ? [kb] : []));
         const running = (await snapshot())?.chats[id]?.running;
-        await o.sendLong(topicCtx(id), (running ? '⏳ ' : '') + lastText, '', null, ctx.message?.message_id || null, id);
+        await o.sendLong(topicCtx(id), (running ? '⏳ ' : '') + lastText, '', kb, ctx.message?.message_id || null, id);
+    }
+
+    async function screenshot(id, ctx) {
+        if (o.react) o.react(ctx);
+        try {
+            const buffer = await onScreen(id, (port) => cdp.captureFullIDEScreenshot(port));
+            const kb = await getKeyboard(id);
+            await topicCtx(id).replyWithPhoto({ source: buffer }, ...(kb ? [kb] : []));
+            if (o.react) o.react(ctx, null);
+        } catch (e) {
+            if (o.react) o.react(ctx, null);
+            throw e;
+        }
     }
 
     // ---------- buttons ----------
@@ -465,7 +487,8 @@ function createTopics(o) {
         const fromDesktop = turn.user !== null && !mine;
         const quote = fromDesktop && turn.user ? `> 💻 ${oneLine(turn.user, 200)}\n\n` : '';
         const text = turn.answer ? turn.answer.text : t('topics.agent_error', { error: oneLine(turn.error.text, 500) });
-        const ids = await o.sendLong(topicCtx(id, { silent: fromDesktop }), quote + text, '', null, mine ? mine.id : null, id);
+        const kb = await getKeyboard(id);
+        const ids = await o.sendLong(topicCtx(id, { silent: fromDesktop }), quote + text, '', kb, mine ? mine.id : null, id);
         if (!ids.length) {
             mem.tries = (mem.tries || 0) + 1;
             if (mem.tries < 3) return false;
@@ -533,7 +556,11 @@ function createTopics(o) {
             seen: lastAt || new Date(now()).toISOString(), // nothing old is sent
         };
         save();
-        await say(id, t('topics.intro', { name, workspace: chat.workspace || '-' }), { disable_notification: true });
+        const kb = await getKeyboard(id);
+        await say(id, t('topics.intro', { name, workspace: chat.workspace || '-' }), {
+            disable_notification: true,
+            ...(kb || {}),
+        });
     }
 
     async function syncPins(snap) {
@@ -651,8 +678,7 @@ function createTopics(o) {
     /** Runs before everything else, so no chat-wide flow (login, rename, /wo) can swallow a topic message. */
     async function middleware(ctx, next) {
         const data = ctx.callbackQuery?.data;
-        const message = ctx.callbackQuery ? ctx.callbackQuery.message : ctx.message;
-        const id = byTopic(ctx.chat?.id, message?.message_thread_id);
+        const id = chatOf(ctx);
         if (!id) return next();
         if (data !== undefined) {
             if (!/^(tp_|ans_|qopt_|qact_)/.test(data)) return next();
@@ -663,10 +689,16 @@ function createTopics(o) {
         if (!enabled) return ctx.reply(t('topics.off_note'));
         if (o.onActivity) o.onActivity();
         const text = ctx.message.text;
-        const command = (text.match(/^\/([a-z0-9_]+)(?:@\w+)?(?=\s|$)/i) || [])[1]?.toLowerCase();
-        if (command === 'stop') return inBackground(ctx, () => stop(id, ctx));
-        if (command === 'latest') return inBackground(ctx, () => latest(id, ctx));
+        const trimmed = text.trim();
+        const command = (trimmed.match(/^\/([a-z0-9_]+)(?:@\w+)?(?=\s|$)/i) || [])[1]?.toLowerCase();
+        if (command === 'stop' || /^⏹/u.test(trimmed)) return inBackground(ctx, () => stop(id, ctx));
+        if (command === 'latest' || command === 'live' || /^💬/u.test(trimmed)) return inBackground(ctx, () => latest(id, ctx));
+        if (command === 'screenshot' || /^📸/u.test(trimmed)) return inBackground(ctx, () => screenshot(id, ctx));
         if (command && o.isBotCommand && o.isBotCommand(command)) return ctx.reply(t('topics.main_chat_only', { command: `/${command}` }));
+        if ((command && o.isPassthroughCommand && o.isPassthroughCommand(command)) || /^(📦|🧠|🚀|⚡|🔴|🛡️|🔒)/u.test(trimmed)) {
+            return next();
+        }
+        if (o.hasPendingFlow && o.hasPendingFlow(ctx)) return next();
         return inBackground(ctx, () => send(id, ctx, ((o.quote && o.quote(ctx)) || '') + text));
     }
 
@@ -679,11 +711,17 @@ function createTopics(o) {
         count: () => Object.keys(state.threads).length,
         /** Topic id of a chat, or null when the chat has no (working) topic. */
         topicOf: (id) => (enabled && state.threads[id] ? state.threads[id].topicId : null),
+        /** Conversation id of a Telegram ctx when inside an active topic, else null. */
+        chatOf: (ctx) => (enabled ? chatOf(ctx) : null),
+        /** Last synced title of a tracked conversation, or null. */
+        nameOf: (id) => (state.threads[id] ? state.threads[id].name : null),
+        /** Run fn(port) while conversation `id` is brought on screen under uiLock, then restore the window. */
+        withChat: (id, fn) => onScreen(id, fn),
         /** True while a topic has its chat in front; the bot's own "active chat" must not follow it. */
         isOnScreen: () => onScreenCount > 0,
-        /** Sends text built elsewhere (photo, voice). Returns false when ctx is not in a topic. */
+        /** Sends text built elsewhere (photo, voice, slash command). Returns false when ctx is not in a topic. */
         async sendFrom(ctx, text) {
-            const id = byTopic(ctx.chat?.id, ctx.message?.message_thread_id);
+            const id = chatOf(ctx);
             if (!id) return false;
             if (!enabled) await ctx.reply(t('topics.off_note'));
             else await send(id, ctx, text);

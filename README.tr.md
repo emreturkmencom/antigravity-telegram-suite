@@ -35,7 +35,7 @@ Telefonunuzdan veya terminalinizden mesaj gönderin, AI modellerini değiştirin
 | 🪟 **Çoklu Pencere Desteği** | Birden fazla IDE açıkken komutları belirli bir pencereye yönlendirin |
 | 👥 **Çoklu Kullanıcı (Multi-User)** | Virgülle ayrılmış Chat ID'leri ile botunuzu ekibinizle paylaşın |
 | 💬 **İnteraktif Sohbet Yönetimi** | Son sohbetler, proje klasörleri, hızlı arama (`/agents <kelime>`) ve 2ms anında geçiş butonları |
-| 🧵 **Sabit Sohbetlere Konu** | İsteğe bağlı (`/topics on`): Antigravity'de sabitlediğiniz her sohbet Telegram'da kendi konusunu alır, biri çalışırken diğerini kullanabilirsiniz |
+| 🧵 **Sabit Sohbetlere Konu** | Varsayılan açık (`/topics off` ile kapatılabilir): Antigravity'de sabitlediğiniz her sohbet kendi alt butonlarıyla ayrı bir Telegram konusu alır, birden fazla sohbeti yan yana kullanabilirsiniz |
 | ⚡ **Oto-Onay (Auto-Accept)** | DOM MutationObserver ile Run, Accept, Allow butonlarına otomatik tıklayın |
 | 🚀 **İzin Modları** | Antigravity yerel izin modları (`🚀 Turbo`, `⚡ Auto`, `🛡️ Default`, `🔒 Review`) arasında `/mode` veya `/turbo` ile geçiş yapın |
 | 🎯 **Goal Modu** | Otonom uzun süreli görevler — ajan hedef tamamlanıncaya kadar çalışır |

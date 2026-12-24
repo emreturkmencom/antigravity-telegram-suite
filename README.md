@@ -35,7 +35,7 @@ Send messages, switch AI models, manage workspaces, take screenshots, and orches
 | 🪟 **Multi-Window Support** | Route commands to a specific IDE window when multiple are open |
 | 👥 **Multi-User** | Share bot control with your team via comma-separated Chat IDs |
 | 💬 **Interactive Chat Threads** | Interactive button UI with recent chats, project folders, fast search (`/agents <keyword>`), and instant UUID switching |
-| 🧵 **Topics for Pinned Chats** | Optional (`/topics on`): every chat you pin in Antigravity gets its own Telegram topic, so you can use one chat while another is working |
+| 🧵 **Topics for Pinned Chats** | Enabled by default (`/topics off` to disable): every chat you pin in Antigravity gets its own Telegram topic with dedicated bottom controls, so you can work on several chats side by side |
 | ⚡ **Auto-Accept** | Automatically click Run, Accept, Allow, Continue buttons via a DOM MutationObserver |
 | 🚀 **Permission Modes** | Switch Antigravity native permission modes (`🚀 Turbo`, `⚡ Auto`, `🛡️ Default`, `🔒 Review`) via `/mode` or `/turbo` |
 | 🎯 **Goal Mode** | Autonomous long-running tasks — agent works until the goal is fully achieved |
@@ -321,7 +321,7 @@ antigravity-telegram-suite/
 │   ├── cdp_controller.js      # Chrome DevTools Protocol communication
 │   ├── autoaccept.js          # Auto-accept button clicker via CDP MutationObserver
 │   ├── task_watcher.js        # Proactive notification watcher (transcript.jsonl monitor)
-│   ├── topics.js              # One Telegram topic per pinned chat (off by default)
+│   ├── topics.js              # One Telegram topic per pinned chat (on by default)
 │   ├── ui_lock.js             # Lets a topic use the app window alone for a few seconds
 │   ├── updater.js             # Self-update module (git pull + pm2 restart)
 │   ├── ui_locators.js         # DOM element locators for IDE/Agent UI interaction

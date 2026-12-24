@@ -205,8 +205,13 @@ function checkAuth(ctx, next) {
 
 bot.use(checkAuth);
 
-// ===== TOPICS (one Telegram topic per pinned chat, off by default) =====
+// ===== TOPICS (one Telegram topic per pinned chat, on by default) =====
 // Topics exist only in the private chat with the bot, so a group in ALLOWED_CHAT_ID never gets them.
+const MAIN_CHAT_ONLY_COMMANDS = new Set(['new', 'agents', 'workspace']);
+const renameFlowKey = (ctx) => {
+    const msg = ctx?.callbackQuery ? ctx.callbackQuery.message : ctx?.message;
+    return `${ctx?.chat?.id}:${msg?.message_thread_id || 0}`;
+};
 const topicsChatId = ALLOWED_CHAT_IDS.find(id => Number(id) > 0);
 const topics = topicsChatId ? createTopics({
     telegram: bot.telegram,
@@ -216,7 +221,8 @@ const topics = topicsChatId ? createTopics({
     t,
     sendLong: (...args) => sendLongMessage(...args),
     toHtml: (text) => markdownToTelegramHtml(text),
-    react: (ctx) => setReaction(ctx, REACTION.THINKING),
+    react: (ctx, emoji = REACTION.THINKING) => setReaction(ctx, emoji),
+    keyboard: () => buildTopicMenu(),
     quote: (ctx) => extractQuotedContext(ctx),
     ensureReady: () => ensureCdpReady({ port: CDP_PORT, app: config.preferredApp || 'agent' }),
     isAgentApp: () => (process.env.ANTIGRAVITY_PREFERRED_APP || 'agent').toLowerCase() === 'agent',
@@ -225,7 +231,9 @@ const topics = topicsChatId ? createTopics({
         const { s } = require('./work_orders/strings');
         return s('desk_uses_window', { desk: (workOrdersManager.getActiveOrder() || {}).desk || '' });
     },
-    isBotCommand: (name) => KNOWN_BOT_COMMANDS.has(name) || getMenuCommands().some(c => c.command === name),
+    isBotCommand: (name) => MAIN_CHAT_ONLY_COMMANDS.has(name),
+    isPassthroughCommand: (name) => KNOWN_BOT_COMMANDS.has(name) || /^artifact_\d+$/.test(name) || getMenuCommands().some(c => c.command === name),
+    hasPendingFlow: (ctx) => pendingLogins.has(ctx.chat?.id) || (typeof pendingRenameByChat !== 'undefined' && pendingRenameByChat.has(renameFlowKey(ctx))),
     onUse: (conversationId) => watchArtifacts(conversationId),
     onActivity: () => { if (workOrdersManager) workOrdersManager.recordUserActivity(); },
 }) : null;
@@ -246,7 +254,7 @@ bot.command('topics', async (ctx) => {
 bot.use((ctx, next) => {
     const text = ctx.message?.text;
     if (text && ctx.chat?.type !== 'private') {
-        const isMenuEmoji = /^(💬|📸|📦|⚡|🔴|🚀|🤖|🧠)/u.test(text);
+        const isMenuEmoji = /^(💬|📸|📦|⚡|🔴|🚀|🤖|🧠|⏹|🛡️|🔒)/u.test(text);
         const isBareNumber = /^\d+$/.test(text.trim());
         
         if (isMenuEmoji || isBareNumber) {
@@ -1227,6 +1235,64 @@ async function getChatHeader(targetId = null, fallback = '') {
     return fallback;
 }
 
+let lastKnownTopicModel = '';
+let lastKnownTopicMode = '';
+let topicMenuCache = { kb: null, lang: '', ts: 0 };
+function invalidateTopicMenuCache() {
+    topicMenuCache = { kb: null, lang: '', ts: 0 };
+}
+
+async function runForCtxChat(ctx, fn) {
+    const topicConvId = topics && topics.chatOf(ctx);
+    if (topicConvId) return topics.withChat(topicConvId, fn);
+    return fn(CDP_PORT);
+}
+
+async function buildTopicMenu(forceRefresh = false) {
+    const currentLang = getLang();
+    if (!forceRefresh && topicMenuCache.kb && topicMenuCache.lang === currentLang && (Date.now() - topicMenuCache.ts < 10000)) {
+        return topicMenuCache.kb;
+    }
+    let modelLabel = lastKnownTopicModel || 'Model';
+    try {
+        const m = await getCurrentModel(CDP_PORT);
+        if (m) {
+            const clean = m.replace(/\s*\([^)]*\)/g, '').trim();
+            if (clean) {
+                modelLabel = clean;
+                lastKnownTopicModel = clean;
+            }
+        }
+    } catch (_) {}
+
+    let modeLabel = lastKnownTopicMode || '🚀 Turbo';
+    try {
+        const permMode = await getCurrentPermissionMode(CDP_PORT);
+        if (permMode && permMode.shortLabel) {
+            modeLabel = permMode.shortLabel;
+            lastKnownTopicMode = permMode.shortLabel;
+        }
+    } catch (_) {}
+
+    const kb = {
+        reply_markup: {
+            keyboard: [
+                [`🧠 ${modelLabel}`, modeLabel],
+                [
+                    t('menu.btn_screenshot'),
+                    t('menu.btn_artifacts'),
+                    t('menu.btn_latest'),
+                    t('menu.btn_stop')
+                ]
+            ],
+            resize_keyboard: true,
+            is_persistent: true
+        }
+    };
+    topicMenuCache = { kb, lang: currentLang, ts: Date.now() };
+    return kb;
+}
+
 async function buildMainMenu(overrideThread = null, overrideWorkspace = null, targetId = null) {
     const preferredApp = process.env.ANTIGRAVITY_PREFERRED_APP || 'agent';
     const isIDE = preferredApp === 'ide';
@@ -1253,6 +1319,7 @@ async function buildMainMenu(overrideThread = null, overrideWorkspace = null, ta
         if (m) {
             // Kısalt: parantez içindekileri sil (örn. "Claude Opus 4.6 (Thinking)" -> "Claude Opus 4.6")
             modelName = m.replace(/\s*\([^)]*\)/g, '').trim();
+            if (modelName) lastKnownTopicModel = modelName;
         }
     } catch(e) {}
 
@@ -1285,6 +1352,7 @@ async function buildMainMenu(overrideThread = null, overrideWorkspace = null, ta
             const permMode = await getCurrentPermissionMode(CDP_PORT);
             if (permMode && permMode.shortLabel) {
                 modeButtonText = permMode.shortLabel;
+                lastKnownTopicMode = permMode.shortLabel;
             }
         } catch (_) {}
     }
@@ -1301,7 +1369,10 @@ async function buildMainMenu(overrideThread = null, overrideWorkspace = null, ta
 }
 
 async function sendMainMenu(ctx, text = '🕹️ Kontrol Paneli:', overrideThread = null, overrideWorkspace = null, targetId = null, editMessageId = null) {
-    const kb = await buildMainMenu(overrideThread, overrideWorkspace, targetId);
+    const isTopic = !!(topics && topics.chatOf(ctx));
+    const kb = isTopic
+        ? await buildTopicMenu(true)
+        : await buildMainMenu(overrideThread, overrideWorkspace, targetId);
     const extra = { parse_mode: 'HTML', ...kb };
     
     if (editMessageId) {
@@ -1557,6 +1628,7 @@ bot.command('ask', (ctx) => {
     if (!query) return ctx.reply(t('ask.empty'));
     
     (async () => {
+        if (topics && await topics.sendFrom(ctx, query)) return;
         try {
             const targetId = await sendViaCDP(query, CDP_PORT);
             setReaction(ctx, REACTION.THINKING);
@@ -1643,6 +1715,10 @@ bot.command('goal', async (ctx) => {
     
     setReaction(ctx, REACTION.THINKING);
     try {
+        if (topics && await topics.sendFrom(ctx, '/goal ' + goalText)) {
+            await ctx.reply(t('native_cmd.goal_started'));
+            return;
+        }
         await sendViaCDP('/goal ' + goalText, CDP_PORT);
         setReaction(ctx, null);
         await ctx.reply(t('native_cmd.goal_started'));
@@ -1661,6 +1737,10 @@ bot.command('plan', async (ctx) => {
     
     setReaction(ctx, REACTION.THINKING);
     try {
+        if (topics && await topics.sendFrom(ctx, '/plan ' + planText)) {
+            await ctx.reply(t('native_cmd.plan_started'));
+            return;
+        }
         await sendViaCDP('/plan ' + planText, CDP_PORT);
         setReaction(ctx, null);
         await ctx.reply(t('native_cmd.plan_started'));
@@ -1679,6 +1759,10 @@ bot.command('schedule_task', async (ctx) => {
     
     setReaction(ctx, REACTION.THINKING);
     try {
+        if (topics && await topics.sendFrom(ctx, '/schedule ' + scheduleText)) {
+            await ctx.reply(t('native_cmd.schedule_started'));
+            return;
+        }
         // Send as /schedule to IDE — the IDE recognizes this native command
         await sendViaCDP('/schedule ' + scheduleText, CDP_PORT);
         setReaction(ctx, null);
@@ -2119,11 +2203,13 @@ bot.command('agents', async (ctx) => {
 bot.command('rename', async (ctx) => {
     const rawText = (ctx.message?.text || '').trim();
     const newTitleArg = rawText.replace(/^\/rename(@\w+)?\s*/i, '').trim();
+    const topicConvId = topics && topics.chatOf(ctx);
 
     if (newTitleArg) {
-        const res = await renameAgentThread(CDP_PORT, null, newTitleArg);
+        const res = await renameAgentThread(CDP_PORT, topicConvId || null, newTitleArg);
         if (res && res.ok) {
             applyRenamedThreadToCache(res.threadId, res.newTitle);
+            if (topics && topics.isEnabled()) topics.tick().catch(() => {});
             return ctx.reply(t('agents.rename_success', { name: escapeHtml(res.newTitle) }), { parse_mode: 'HTML' });
         }
         if (res && res.reason === 'no_active_thread') {
@@ -2132,14 +2218,18 @@ bot.command('rename', async (ctx) => {
         return ctx.reply(t('agents.rename_failed', { reason: escapeHtml((res && res.reason) || 'unknown') }), { parse_mode: 'HTML' });
     }
 
-    const activeInfo = await getActiveThreadInfo(CDP_PORT).catch(() => null);
-    const activeId = activeInfo && (activeInfo.threadId || activeInfo.id);
+    let activeId = topicConvId;
+    let currentName = topicConvId ? (topics.nameOf(topicConvId) || 'Untitled Conversation') : null;
+    if (!activeId) {
+        const activeInfo = await getActiveThreadInfo(CDP_PORT).catch(() => null);
+        activeId = activeInfo && (activeInfo.threadId || activeInfo.id);
+        currentName = (activeInfo && activeInfo.name) || 'Untitled Conversation';
+    }
     if (!activeId) {
         return ctx.reply(t('agents.rename_no_active'));
     }
 
-    const currentName = activeInfo.name || 'Untitled Conversation';
-    pendingRenameByChat.set(ctx.chat.id, {
+    pendingRenameByChat.set(renameFlowKey(ctx), {
         threadId: activeId,
         currentName,
         expires: Date.now() + RENAME_FLOW_TTL_MS,
@@ -2148,9 +2238,11 @@ bot.command('rename', async (ctx) => {
 });
 
 async function handlePinCommand(ctx, desiredPinned) {
-    const res = await setAgentThreadPinned(CDP_PORT, null, desiredPinned);
+    const topicConvId = topics && topics.chatOf(ctx);
+    const res = await setAgentThreadPinned(CDP_PORT, topicConvId || null, desiredPinned);
     if (res && res.ok) {
         applyPinnedThreadToCache(res.threadId, res.pinned);
+        if (topics && topics.isEnabled()) topics.tick().catch(() => {});
         const key = res.pinned ? 'agents.pin_success' : 'agents.unpin_success';
         return ctx.reply(t(key, { name: escapeHtml(res.title || 'Untitled Conversation') }), { parse_mode: 'HTML' });
     }
@@ -2307,7 +2399,7 @@ bot.action('ag_rn_active', async (ctx) => {
         return;
     }
     const currentName = activeInfo.name || 'Untitled Conversation';
-    pendingRenameByChat.set(ctx.chat.id, {
+    pendingRenameByChat.set(renameFlowKey(ctx), {
         threadId: activeId,
         currentName,
         expires: Date.now() + RENAME_FLOW_TTL_MS,
@@ -2324,7 +2416,7 @@ bot.action(/^ag_rn:(\d+)$/, async (ctx) => {
             try { await ctx.answerCbQuery(t('agents.not_found'), { show_alert: true }); } catch (_) {}
             return;
         }
-        pendingRenameByChat.set(ctx.chat.id, {
+        pendingRenameByChat.set(renameFlowKey(ctx), {
             threadId: thread.threadId,
             currentName: thread.name || 'Untitled Conversation',
             expires: Date.now() + RENAME_FLOW_TTL_MS,
@@ -2386,27 +2478,29 @@ bot.use(async (ctx, next) => {
     const chatId = ctx.chat && ctx.chat.id;
     if (chatId == null || typeof text !== 'string') return next();
 
-    const pending = pendingRenameByChat.get(chatId);
+    const rKey = renameFlowKey(ctx);
+    const pending = pendingRenameByChat.get(rKey);
     if (!pending) return next();
     if (pending.expires < Date.now()) {
-        pendingRenameByChat.delete(chatId);
+        pendingRenameByChat.delete(rKey);
         return next();
     }
     if (/^\/cancel\b/i.test(text.trim())) {
-        pendingRenameByChat.delete(chatId);
+        pendingRenameByChat.delete(rKey);
         return ctx.reply(t('agents.rename_cancelled'));
     }
     if (text.trim().startsWith('/')) {
-        pendingRenameByChat.delete(chatId);
+        pendingRenameByChat.delete(rKey);
         return next();
     }
     const clean = text.trim();
     if (!clean) return next();
 
-    pendingRenameByChat.delete(chatId);
+    pendingRenameByChat.delete(rKey);
     const res = await renameAgentThread(CDP_PORT, pending.threadId, clean);
     if (res && res.ok) {
         applyRenamedThreadToCache(res.threadId, res.newTitle);
+        if (topics && topics.isEnabled()) topics.tick().catch(() => {});
         return ctx.reply(t('agents.rename_success', { name: escapeHtml(res.newTitle) }), { parse_mode: 'HTML' });
     }
     return ctx.reply(t('agents.rename_failed', { reason: escapeHtml((res && res.reason) || 'unknown') }), { parse_mode: 'HTML' });
@@ -2704,7 +2798,8 @@ function watchArtifacts(conversationId, retry = 0) {
 
 async function handleGetArtifactCommand(ctx, fileName, title) {
     try {
-        const conversationId = getLastResolvedThreadId();
+        const topicConvId = topics && topics.chatOf(ctx);
+        const conversationId = topicConvId || getLastResolvedThreadId();
         if (!conversationId) {
             return ctx.reply(`⚠️ No active thread found. Please select a thread in the IDE first.`);
         }
@@ -2739,7 +2834,8 @@ async function handleGetArtifactCommand(ctx, fileName, title) {
                 reply_markup: { inline_keyboard: buttons }
             });
         } else {
-            await sendFormattedTelegramMessage(bot, ctx.chat.id, title, rawContent, buttons);
+            const targetBot = topicConvId ? { telegram: { sendMessage: (_, txt, opts) => ctx.reply(txt, opts) } } : bot;
+            await sendFormattedTelegramMessage(targetBot, ctx.chat.id, title, rawContent, buttons);
         }
     } catch (e) {
         ctx.reply(`❌ Error getting ${title}: ` + e.message);
@@ -2956,10 +3052,14 @@ bot.action('caffeinate_status', async (ctx) => {
     }
 });
 
+const cachedArtifactsByScope = new Map();
+const artifactScopeKey = (ctx) => `${ctx.chat?.id}:${ctx.message?.message_thread_id || 0}`;
+
 const handleArtifacts = async (ctx) => {
     try {
         const driver = DriverFactory.getDriver();
         const brainPath = driver.brainPath;
+        const topicConvId = topics && topics.chatOf(ctx);
         
         // Helper to check if a file should be listed as an artifact
         const ARTIFACT_EXTENSIONS = ['.md', '.png', '.jpg', '.jpeg', '.webp', '.mp4', '.mov', '.gif', '.pdf', '.txt', '.json', '.csv', '.html'];
@@ -2971,37 +3071,38 @@ const handleArtifacts = async (ctx) => {
             try { return fs.statSync(filePath).mtimeMs; } catch (_) { return 0; }
         };
 
-        // Try to get the active thread info for workspace filtering
-        let threadInfo = null;
-        try { threadInfo = await getActiveThreadInfo(CDP_PORT, getPreferredTargetId()); } catch (_) {}
-        const workspaceName = threadInfo?.workspace?.split(' - ')?.[0]?.trim()?.toLowerCase() || null;
-        
-        // Strategy: Try known thread ID first, then active thread from DOM, then scan all conversations
-        let conversationId = getLastResolvedThreadId();
-        
-        if (!conversationId) {
-            // Force resolution of the active thread if not already set (e.g. immediately after a restart)
-            try { 
-                conversationId = await getActiveThreadId(CDP_PORT, getPreferredTargetId());
-                if (conversationId) {
-                    // Update the cached thread ID so we don't have to query the DOM again
-                    setLastResolvedThreadId(conversationId);
-                }
-            } catch (_) {}
+        let conversationId = topicConvId || null;
+        if (!topicConvId) {
+            // Try to get the active thread info for workspace filtering
+            let threadInfo = null;
+            try { threadInfo = await getActiveThreadInfo(CDP_PORT, getPreferredTargetId()); } catch (_) {}
+            
+            // Strategy: Try known thread ID first, then active thread from DOM, then scan all conversations
+            conversationId = getLastResolvedThreadId();
             
             if (!conversationId) {
-                try { await getFullLatestResponse(CDP_PORT, getPreferredTargetId()); } catch (_) {}
-                conversationId = getLastResolvedThreadId();
+                // Force resolution of the active thread if not already set (e.g. immediately after a restart)
+                try { 
+                    conversationId = await getActiveThreadId(CDP_PORT, getPreferredTargetId());
+                    if (conversationId) {
+                        // Update the cached thread ID so we don't have to query the DOM again
+                        setLastResolvedThreadId(conversationId);
+                    }
+                } catch (_) {}
+                
+                if (!conversationId) {
+                    try { await getFullLatestResponse(CDP_PORT, getPreferredTargetId()); } catch (_) {}
+                    conversationId = getLastResolvedThreadId();
+                }
             }
         }
 
         let conversationDir = conversationId ? path.join(brainPath, conversationId) : null;
         
         // Quick check: does this conversation actually have RECENT artifacts?
-        // We also verify the conversation is recent (active within last 2 hours)
-        // to avoid showing stale artifacts from old conversations.
-        let hasArtifacts = false;
-        if (conversationDir && fs.existsSync(conversationDir)) {
+        // Inside a pinned topic, we strictly inspect ONLY that topic's conversation directory.
+        let hasArtifacts = !!topicConvId;
+        if (!topicConvId && conversationDir && fs.existsSync(conversationDir)) {
             const items = fs.readdirSync(conversationDir, { withFileTypes: true });
             const hasFiles = items.some(i => !i.isDirectory() && isArtifactFile(i.name)) || 
                            fs.existsSync(path.join(conversationDir, 'artifacts'));
@@ -3057,10 +3158,15 @@ const handleArtifacts = async (ctx) => {
         }
         
         if (!conversationDir || !fs.existsSync(conversationDir)) {
+            if (topicConvId) {
+                return ctx.reply(t('artifacts.no_artifacts') || 'ℹ️ No artifacts found for the current thread.');
+            }
             return ctx.reply(t('artifacts.no_active_thread') || '⚠️ No active thread found. Please select a thread in the IDE first.');
         }
 
-        cachedArtifacts = [];
+        const scopedList = [];
+        cachedArtifacts = scopedList;
+        cachedArtifactsByScope.set(artifactScopeKey(ctx), scopedList);
 
         // 1. Scan artifacts/ subdirectory
         const artifactsSubDir = path.join(conversationDir, 'artifacts');
@@ -3170,8 +3276,9 @@ bot.hears(/^📦/i, handleArtifacts);
 
 bot.hears(/^\/artifact_(\d+)$/, async (ctx) => {
     const num = parseInt(ctx.match[1], 10);
-    if (num > 0 && num <= cachedArtifacts.length) {
-        const artifact = cachedArtifacts[num - 1];
+    const list = cachedArtifactsByScope.get(artifactScopeKey(ctx)) || cachedArtifacts;
+    if (num > 0 && num <= list.length) {
+        const artifact = list[num - 1];
         ctx.reply((t('artifacts.sending', { name: artifact.name }) || `📤 Sending artifact: <b>${artifact.name}</b>...`), { parse_mode: 'HTML' });
         
         const ext = path.extname(artifact.name).toLowerCase();
@@ -3464,6 +3571,7 @@ bot.action(/^sk_run:(\d+)$/, async (ctx) => {
             // Send as message to agent
             const prompt = `Use the ${skill.name} skill.`;
             try {
+                if (topics && await topics.sendFrom(ctx, prompt)) return;
                 setReaction(ctx, REACTION.THINKING).catch(()=>{});
                 await sendViaCDPWithRecovery(prompt);
             } catch (err) {
@@ -3545,6 +3653,7 @@ bot.command('skill', async (ctx) => {
                     ? `Use the ${matches[0].name} skill: ${prompt}`
                     : `Use the ${matches[0].name} skill.`;
                 try {
+                    if (topics && await topics.sendFrom(ctx, msg)) return;
                     setReaction(ctx, REACTION.THINKING).catch(()=>{});
                     await sendViaCDPWithRecovery(msg);
                 } catch (err) {
@@ -3569,6 +3678,7 @@ bot.command('skill', async (ctx) => {
         // Run skill with prompt
         const msg = `Use the ${skill.name} skill: ${prompt}`;
         try {
+            if (topics && await topics.sendFrom(ctx, msg)) return;
             setReaction(ctx, REACTION.THINKING).catch(()=>{});
             await sendViaCDPWithRecovery(msg);
         } catch (err) {
@@ -3634,9 +3744,13 @@ const handleModel = async (ctx) => {
     if (modelName) {
         try {
             setReaction(ctx, REACTION.THINKING);
-            const success = await selectModel(CDP_PORT, modelName);
-            if (success) ctx.reply(t('model.changed', { model: modelName }));
-            else ctx.reply(t('model.not_found'));
+            const success = await runForCtxChat(ctx, (port) => selectModel(port, modelName));
+            if (success) {
+                invalidateTopicMenuCache();
+                await sendMainMenu(ctx, t('model.changed', { model: modelName }));
+            } else {
+                ctx.reply(t('model.not_found'));
+            }
         } catch(e) {
             ctx.reply(t('stop.error', { error: e.message }));
         }
@@ -3645,7 +3759,7 @@ const handleModel = async (ctx) => {
     
     // Refresh models dynamically
     try {
-        cachedModelsList = await getAvailableModels(CDP_PORT);
+        cachedModelsList = await runForCtxChat(ctx, (port) => getAvailableModels(port));
     } catch (_) {}
     const models = await ensureModelsCache();
     const buttons = buildModelListButtons(models);
@@ -3724,7 +3838,7 @@ async function handleModelTierSelection(ctx, idx, tierLabel) {
             await ctx.reply(changingText);
         }
 
-        const success = await selectModel(CDP_PORT, fullModelName);
+        const success = await runForCtxChat(ctx, (port) => selectModel(port, fullModelName));
         if (success) {
             if (Array.isArray(cachedModelsList)) {
                 cachedModelsList.forEach((m, i) => {
@@ -3734,6 +3848,7 @@ async function handleModelTierSelection(ctx, idx, tierLabel) {
                     }
                 });
             }
+            invalidateTopicMenuCache();
             await sendMainMenu(ctx, t('model.changed', { model: fullModelName }));
         } else {
             ctx.reply(t('model.select_failed'));
@@ -3775,13 +3890,14 @@ bot.action(/md_direct_(\d+)/, async (ctx) => {
             await ctx.reply(changingText);
         }
         
-        const success = await selectModel(CDP_PORT, modelName);
+        const success = await runForCtxChat(ctx, (port) => selectModel(port, modelName));
         if (success) {
             if (Array.isArray(cachedModelsList)) {
                 cachedModelsList.forEach((m, i) => {
                     if (m && typeof m === 'object') m.isCurrent = (i === idx);
                 });
             }
+            invalidateTopicMenuCache();
             await sendMainMenu(ctx, t('model.changed', { model: modelName }));
         } else {
             ctx.reply(t('model.select_failed'));
@@ -3803,8 +3919,11 @@ bot.action(/md_(.+)/, async (ctx) => {
         } else {
             await ctx.reply(changingText);
         }
-        const success = await selectModel(CDP_PORT, modelName);
-        if (success) await sendMainMenu(ctx, t('model.changed', { model: modelName }));
+        const success = await runForCtxChat(ctx, (port) => selectModel(port, modelName));
+        if (success) {
+            invalidateTopicMenuCache();
+            await sendMainMenu(ctx, t('model.changed', { model: modelName }));
+        }
         else ctx.reply(t('model.select_failed'));
     } catch(e) {
         ctx.answerCbQuery(t('model.error'));
@@ -5149,8 +5268,9 @@ async function handlePermissionMode(ctx) {
 
     if (arg && ['turbo', 'auto', 'default', 'review', 'request_review'].includes(arg)) {
         try {
-            const res = await selectPermissionMode(CDP_PORT, arg);
+            const res = await runForCtxChat(ctx, (port) => selectPermissionMode(port, arg));
             if (res.ok && res.mode) {
+                invalidateTopicMenuCache();
                 return await sendMainMenu(ctx, `✅ <b>Permission Mode:</b> ${res.mode.shortLabel}`);
             }
             return await ctx.reply('❌ Could not change permission mode via CDP.');
@@ -5160,7 +5280,7 @@ async function handlePermissionMode(ctx) {
     }
 
     try {
-        const current = await getCurrentPermissionMode(CDP_PORT);
+        const current = await runForCtxChat(ctx, (port) => getCurrentPermissionMode(port));
         const currentId = current?.id || 'turbo';
         const currentLabel = current?.shortLabel || '🚀 Turbo';
         const msg =
@@ -5188,8 +5308,9 @@ bot.action(/^perm_mode_(.+)$/, async (ctx) => {
     const modeKey = ctx.match[1];
     try {
         await ctx.answerCbQuery(`Switching to ${modeKey}...`);
-        const res = await selectPermissionMode(CDP_PORT, modeKey);
+        const res = await runForCtxChat(ctx, (port) => selectPermissionMode(port, modeKey));
         if (res.ok && res.mode) {
+            invalidateTopicMenuCache();
             const updatedMsg =
                 `🛡️ <b>Antigravity Native Permission Mode</b>\n` +
                 `Current: <b>${res.mode.shortLabel}</b> ✅`;
@@ -6166,7 +6287,7 @@ async function init() {
     // Expose taskWatcher globally so text handler can set busy/idle
     global.__taskWatcher = taskWatcher;
 
-    if (topics && process.env.TOPICS_ENABLED === 'true') topics.start().catch(e => console.error('[topics]', e.message));
+    if (topics && process.env.TOPICS_ENABLED !== 'false') topics.start().catch(e => console.error('[topics]', e.message));
 
     // Start watching the current active/last resolved thread immediately upon bot startup
     const initialThreadId = getLastResolvedThreadId();
