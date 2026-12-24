@@ -42,6 +42,7 @@ function _notifyThreadResolved(threadId) {
 const DriverFactory = require('./drivers');
 const { isDeskTarget } = require('./work_orders/desks');
 const { formatModalPrompt, extractModalStateInPage, interactWithModalInPage } = require('./modal_utils');
+const { sameModelIgnoringVersion } = require('./model_utils');
 const SUBMIT_ACTION_TEXTS = [
     'submit', 'send', 'send message', 'gönder',
     '提交', '发送', '发送消息'
@@ -2883,6 +2884,67 @@ async function isAgentWorking(port, specificTargetId = null) {
     return false;
 }
 
+/**
+ * Read data from the app's own store without touching the screen.
+ * `body` is the source of a function body that gets `state` and returns something JSON-safe.
+ * Returns null when the app is not reachable or the store was not found.
+ */
+async function readAppState(port, body) {
+    let targets;
+    try { targets = await resolveTargets(port, true); } catch (_) { return null; }
+    for (const target of targets) {
+        let client;
+        try {
+            client = await withTimeout(CDP({ target: target.webSocketDebuggerUrl }), 2000, 'CDP timeout');
+            await client.Runtime.enable();
+            const res = await withTimeout(client.Runtime.evaluate({
+                expression: `(() => {
+                    const root = document.getElementById("root");
+                    const fk = root && Object.keys(root).find(k => k.startsWith("__reactContainer") || k.startsWith("__reactFiber"));
+                    if (!fk) return null;
+                    const seen = new Set();
+                    const q = [root[fk]];
+                    let steps = 0;
+                    while (q.length && steps++ < 8000) {
+                        const n = q.shift();
+                        if (!n || seen.has(n)) continue;
+                        seen.add(n);
+                        const s = n.memoizedProps?.value?.store || n.memoizedProps?.store;
+                        if (s && typeof s.getState === "function") {
+                            const state = s.getState();
+                            if (state && state.trajectorySummaries) {
+                                const out = ((state) => { ${body} })(state);
+                                return JSON.stringify(out, (k, v) => typeof v === "bigint" ? Number(v) : v);
+                            }
+                        }
+                        if (n.child) q.push(n.child);
+                        if (n.sibling) q.push(n.sibling);
+                    }
+                    return null;
+                })()`,
+                returnByValue: true,
+            }), 4000, 'Evaluate timeout');
+            const raw = res?.result?.value;
+            if (typeof raw === 'string') return JSON.parse(raw);
+        } catch (e) {
+            console.debug(`[readAppState] ${e.message}`);
+        } finally {
+            try { if (client) await client.close(); } catch (_) {}
+        }
+    }
+    return null;
+}
+
+/** Labels of all enabled models, e.g. ["Gemini Carbon (High)", ...], without opening the model menu. */
+async function getModelLabels(port) {
+    const labels = await readAppState(port, `
+        const cfgs = state.userStatus?.cascadeModelConfigData?.clientModelConfigs
+            || state.userStatus?.userStatus?.cascadeModelConfigData?.clientModelConfigs || [];
+        return cfgs.filter(c => c && c.label && !c.disabled).map(c => String(c.label));
+    `);
+    return Array.isArray(labels) ? labels : [];
+}
+
 let lastKnownModel = null;
 
 async function getCurrentModel(port) {
@@ -3453,6 +3515,8 @@ module.exports = {
     triggerModelMenu,
     getAvailableModels,
     selectModel,
+    getModelLabels,
+    readAppState,
     getCurrentModel,
     getCurrentPermissionMode,
     selectPermissionMode,
@@ -4369,6 +4433,18 @@ async function selectModel(port, modelName, specificTargetId = null) {
                                    fullNorm === targetBaseNorm ||
                                    fullNorm.startsWith(targetBaseNorm);
                         });
+                    }
+
+                    // Step 2D: the app may add or drop a version number in its names
+                    if (!matchedItem) {
+                        const sameModel = ${sameModelIgnoringVersion.toString()};
+                        const rows = Array.from(new Set(candidateList.map(normalizeToRow))).filter(row => row && !isDisabledEl(row));
+                        const hits = rows.filter(row => {
+                            const baseEl = row.querySelector('[data-model-base]') || row;
+                            const name = baseEl.getAttribute('data-model-base') || row.getAttribute('data-model-label') || row.textContent;
+                            return sameModel(name, targetBase);
+                        });
+                        if (hits.length === 1) matchedItem = hits[0];
                     }
 
                     if (!matchedItem) {

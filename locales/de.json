@@ -105,6 +105,7 @@
     "error": "❌ Fehler: {error}"
   },
   "new_chat": {
+    "default_model_missing": "⚠️ Das Standardmodell „{model}“ gibt es in der App nicht mehr. Dieser Chat nutzt {current}. Mit /model ein anderes wählen.",
     "opened": "✅ Neuen Chat geöffnet!",
     "not_found": "❌ 'Neuer Chat'-Button nicht gefunden.",
     "error": "❌ Fehler: {error}"

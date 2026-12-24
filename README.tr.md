@@ -87,7 +87,7 @@ AGENT_CDP_PORT=9333    # Standalone Antigravity App için port
 IDE_CDP_PORT=9334      # Antigravity IDE için port
 
 # Yeni sohbetlerde otomatik seçilecek yapay zeka modeli
-DEFAULT_MODEL=Gemini 3.1 Pro (High)
+DEFAULT_MODEL=Gemini Carbon (Medium)
 
 # Dil: en | zh | ko | tr | de | es | fr
 LANGUAGE=tr

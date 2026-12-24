@@ -11,7 +11,7 @@ const { config, isIDERunning, killIDE, cleanLockFile, launchIDE, getLastWorkspac
 
 // Initialize sleep prevention on macOS if enabled in .env
 initCaffeinate();
-const { isAgentWorking, getInteractiveModalState, interactWithModal, getFullLatestResponse, snapshotChatState, captureAgentScreenshot, captureFullIDEScreenshot, waitForAgentResponse, sendViaCDP, clickArtifactButton, triggerNewChat, triggerModelMenu, getAvailableModels, selectModel, getCurrentModel, getCurrentPermissionMode, selectPermissionMode, stopAgent, getQuota, getQuotaStructured, listWindows, setPreferredWindow, getPreferredWindow, getPreferredTargetId, getCachedWindows, closeWindow, closeAllEditors, listAgentThreads, switchAgentThread, renameAgentThread, setAgentThreadPinned, getActiveThreadId, getActiveThreadInfo, setActiveWorkspace, switchStandaloneWorkspace, listStandaloneWorkspaces, getLastResolvedThreadId, setLastResolvedThreadId, setOnThreadResolved } = require('./cdp_controller');
+const { isAgentWorking, getInteractiveModalState, interactWithModal, getFullLatestResponse, snapshotChatState, captureAgentScreenshot, captureFullIDEScreenshot, waitForAgentResponse, sendViaCDP, clickArtifactButton, triggerNewChat, triggerModelMenu, getAvailableModels, selectModel, getModelLabels, getCurrentModel, getCurrentPermissionMode, selectPermissionMode, stopAgent, getQuota, getQuotaStructured, listWindows, setPreferredWindow, getPreferredWindow, getPreferredTargetId, getCachedWindows, closeWindow, closeAllEditors, listAgentThreads, switchAgentThread, renameAgentThread, setAgentThreadPinned, getActiveThreadId, getActiveThreadInfo, setActiveWorkspace, switchStandaloneWorkspace, listStandaloneWorkspaces, getLastResolvedThreadId, setLastResolvedThreadId, setOnThreadResolved } = require('./cdp_controller');
 const { formatModalPrompt, stripReplyContextForModal } = require('./modal_utils');
 const { formatQuotaCardHtml } = require('./quota_formatter');
 const autoaccept = require('./autoaccept');
@@ -1833,6 +1833,13 @@ bot.action(/^sch_del_(.+)$/, async (ctx) => {
     }
 });
 
+async function applyDefaultModel(ctx) {
+    const wanted = process.env.DEFAULT_MODEL;
+    if (await selectModel(CDP_PORT, wanted)) return;
+    const current = await getCurrentModel(CDP_PORT).catch(() => null);
+    await ctx.reply(t('new_chat.default_model_missing', { model: wanted, current: current || '?' }));
+}
+
 bot.command('new', async (ctx) => {
     console.log('[/new] Command triggered');
     try {
@@ -1842,7 +1849,7 @@ bot.command('new', async (ctx) => {
             ctx.reply(t('new_chat.opened'));
             if (process.env.DEFAULT_MODEL) {
                 setTimeout(() => {
-                    selectModel(CDP_PORT, process.env.DEFAULT_MODEL).catch(()=>{});
+                    applyDefaultModel(ctx).catch(()=>{});
                 }, 1500);
             }
         } else {
@@ -4177,7 +4184,7 @@ bot.action(/ws_(.+)/, (ctx) => {
 });
 
 // ===== WORK ORDERS (on by default; WORK_ORDERS_ENABLED=false turns it off) =====
-let workOrdersManager = require('./work_orders').startWorkOrders(bot, ALLOWED_CHAT_IDS);
+let workOrdersManager = require('./work_orders').startWorkOrders(bot, ALLOWED_CHAT_IDS, { getModelLabels: () => getModelLabels(CDP_PORT) });
 bot.command('cancel', (ctx) => ctx.reply(t('agents.rename_cancelled')));
 
 // ===== PROJECT MEMORY =====

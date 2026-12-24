@@ -1,6 +1,7 @@
 // Desk + order file helpers shared by the runner (core.js) and the Telegram UI
 // (telegram.js). Everything is plain files so both processes see the same state.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -11,14 +12,29 @@ const INSTR_END = '<!-- /wo-desk-instructions -->';
 
 const MODEL_PRESETS = [
     { key: '0', label: null, value: null },
-    { key: '1', label: '⚡ Gemini 3.8 Flash (Low)', value: 'Gemini 3.8 Flash (Low)' },
-    { key: '2', label: '⚡ Gemini 3.8 Flash (High)', value: 'Gemini 3.8 Flash (High)' },
-    { key: '3', label: '💎 Gemini 4 Carbon (High)', value: 'Gemini 4 Carbon (High)' },
-    { key: '4', label: '🧠 Gemini 4 Argon (High)', value: 'Gemini 4 Argon (High)' },
-    { key: '5', label: '🔹 Gemini 4 Hydrogen (High)', value: 'Gemini 4 Hydrogen (High)' },
+    { key: '1', label: '⚡ Gemini Neon (High)', value: 'Gemini Neon (High)' },
+    { key: '2', label: '⚡ Gemini Helium (High)', value: 'Gemini Helium (High)' },
+    { key: '3', label: '💎 Gemini Carbon (High)', value: 'Gemini Carbon (High)' },
+    { key: '5', label: '🔹 Gemini Hydrogen (High)', value: 'Gemini Hydrogen (High)' },
     { key: '6', label: '🎭 Claude Sonnet 5.5 (High)', value: 'Claude Sonnet 5.5 (High)' },
     { key: '7', label: '👑 Claude Opus 5.5 (High)', value: 'Claude Opus 5.5 (High)' },
 ];
+
+// Buttons from the app's live model list: one per model, at High when it has effort levels.
+// The key comes from the name, so a button keeps its meaning when the list changes.
+function presetsFromLabels(labels) {
+    const byBase = new Map();
+    for (const label of labels || []) {
+        const m = String(label).trim().match(/^(.+?)\s*\((minimal|low|medium|high|xhigh|extra|max)\)$/i);
+        const base = m ? m[1] : String(label).trim();
+        if (!base) continue;
+        if (!byBase.has(base) || (m && /^high$/i.test(m[2]))) byBase.set(base, String(label).trim());
+    }
+    const icon = (v) => (/^claude/i.test(v) ? '🎭' : /^gemini/i.test(v) ? '💎' : '🤖');
+    const keyOf = (v) => String(1000 + parseInt(crypto.createHash('sha1').update(v).digest('hex').slice(0, 8), 16) % 9000000);
+    const live = [...byBase.values()].map(v => ({ key: keyOf(v), label: `${icon(v)} ${v}`, value: v }));
+    return live.length ? [MODEL_PRESETS[0], ...live] : MODEL_PRESETS;
+}
 
 function defaultDir() {
     if (process.env.WORK_ORDERS_DIR) return process.env.WORK_ORDERS_DIR.replace(/^~(?=$|\/)/, os.homedir());
@@ -248,6 +264,7 @@ function readLiveOrders(dir) {
 module.exports = {
     DESK_RE,
     MODEL_PRESETS,
+    presetsFromLabels,
     defaultDir,
     resolveBackend,
     ensureLayout,

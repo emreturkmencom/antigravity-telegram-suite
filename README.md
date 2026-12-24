@@ -88,7 +88,7 @@ AGENT_CDP_PORT=9333    # Port for the Standalone Antigravity App
 IDE_CDP_PORT=9334      # Port for the Antigravity IDE
 
 # Default AI model to select on new chat
-DEFAULT_MODEL=Gemini 3.5 Flash (Medium)
+DEFAULT_MODEL=Gemini Carbon (Medium)
 
 # Language: en | zh | ko | tr | de | es | fr
 LANGUAGE=en

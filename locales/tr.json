@@ -105,6 +105,7 @@
     "error": "❌ Hata: {error}"
   },
   "new_chat": {
+    "default_model_missing": "⚠️ Varsayılan model \"{model}\" uygulamada artık yok. Bu sohbet {current} ile çalışıyor. Başkasını /model ile seçebilirsin.",
     "opened": "✅ Yeni sohbet ekranı açıldı!",
     "not_found": "❌ Yeni sohbet butonu bulunamadı.",
     "error": "❌ Hata: {error}"

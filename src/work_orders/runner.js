@@ -281,6 +281,8 @@ async function selectWindowModel(win, modelName) {
         if (attempt < 6) await sleep(1500);
     }
     console.warn(`[work-orders] selectModel("${modelName}") did not match on desk "${win && win.desk}" after retries`);
+    const current = await getCurrentModel(port).catch(() => null);
+    notify({ text: s('model_missing', { desk: (win && win.desk) || '?', model: modelName, current: current || '?' }) });
     return false;
 }
 
@@ -467,7 +469,10 @@ function createStandaloneHandlers({
         } catch (_) {}
         try {
             const ok = await chooseModel(targetPort, modelName);
-            if (!ok) console.warn(`[work-orders] standalone selectModel("${modelName}") did not match`);
+            if (!ok) {
+                console.warn(`[work-orders] standalone selectModel("${modelName}") did not match`);
+                notifyFn({ text: s('model_missing', { desk: (win && win.desk) || '?', model: modelName, current: (win && win.originalModel) || '?' }) });
+            }
         } catch (e) {
             console.warn(`[work-orders] standalone selectModel("${modelName}") error: ${e.message}`);
         }

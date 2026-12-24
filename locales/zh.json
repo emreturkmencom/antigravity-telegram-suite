@@ -105,6 +105,7 @@
     "error": "❌ 错误：{error}"
   },
   "new_chat": {
+    "default_model_missing": "⚠️ 应用中已没有默认模型“{model}”。此对话使用 {current}。可用 /model 选择其他模型。",
     "opened": "✅ 已打开新聊天！",
     "not_found": "❌ 未找到新聊天按钮。",
     "error": "❌ 错误：{error}"

@@ -65,6 +65,23 @@ function findBestModelOption(options, targetModel) {
     return partial ? partial.option : null;
 }
 
+/**
+ * Antigravity 2.43 dropped version numbers from Gemini names ("Gemini 4 Carbon" -> "Gemini Carbon").
+ * Same model when the names are equal, or when only ONE side carries a version number and the rest is equal.
+ * Two different version numbers ("Claude Opus 4.6" / "Claude Opus 5.5") are never the same model.
+ * Self-contained on purpose: cdp_controller injects its source into the app page.
+ */
+function sameModelIgnoringVersion(a, b) {
+    const strip = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const versionless = (s) => strip(String(s || '').replace(/(^|[\s-])v?\d+(\.\d+)*(?=$|[\s-])/gi, ' '));
+    const na = strip(a), nb = strip(b);
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    const va = versionless(a), vb = versionless(b);
+    if (!va || va !== vb) return false;
+    return (va === na) !== (vb === nb);
+}
+
 function normalizeEffortKey(raw) {
     return String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
 }
@@ -244,6 +261,7 @@ module.exports = {
     EFFORT_DISPLAY_ALIASES,
     findBestModelOption,
     normalizeModelText,
+    sameModelIgnoringVersion,
     normalizeEffortKey,
     normalizeEffortDisplayName,
     getEffortAliases,
