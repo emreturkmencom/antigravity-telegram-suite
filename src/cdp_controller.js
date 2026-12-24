@@ -42,6 +42,8 @@ function _notifyThreadResolved(threadId) {
 const DriverFactory = require('./drivers');
 const { isDeskTarget } = require('./work_orders/desks');
 const { formatModalPrompt, extractModalStateInPage, interactWithModalInPage } = require('./modal_utils');
+const { sameModelIgnoringVersion } = require('./model_utils');
+const uiLock = require('./ui_lock');
 const SUBMIT_ACTION_TEXTS = [
     'submit', 'send', 'send message', 'gönder',
     '提交', '发送', '发送消息'
@@ -1331,12 +1333,15 @@ async function waitForAgentResponse(port, timeoutMs = 450000, onProgress = null,
     const GRACE_PERIOD_MS = 5000; // Wait at least 5s before accepting idle — gives IDE time to start generating
 
     while (Date.now() - startTime < timeoutMs) {
+        // Look at the screen only while no topic has another chat in front
+        const releaseScreen = await uiLock.enterShared();
         // Re-fetch targets on each iteration to avoid stale WebSocket connections
         let candidates;
         try {
             const raw = await resolveTargets(port, true, { specificTargetId });
             candidates = filterTargetsById(raw, specificTargetId);
         } catch(e) {
+            releaseScreen();
             await new Promise(r => setTimeout(r, 2000));
             continue;
         }
@@ -1420,6 +1425,7 @@ async function waitForAgentResponse(port, timeoutMs = 450000, onProgress = null,
                 }
             } catch(e) { console.debug(`[waitForAgent] target ${target.title}: ${e.message}`); }
         }
+        releaseScreen();
         
         // Debug: log state every ~10 seconds
         const loopElapsed = Date.now() - startTime;
@@ -2883,6 +2889,116 @@ async function isAgentWorking(port, specificTargetId = null) {
     return false;
 }
 
+/**
+ * Read data from the app's own store without touching the screen.
+ * `body` is the source of a function body that gets `state` and returns something JSON-safe.
+ * Returns null when the app is not reachable or the store was not found.
+ */
+async function readAppState(port, body) {
+    let targets;
+    try { targets = await resolveTargets(port, true); } catch (_) { return null; }
+    for (const target of targets) {
+        let client;
+        try {
+            client = await withTimeout(CDP({ target: target.webSocketDebuggerUrl }), 2000, 'CDP timeout');
+            await client.Runtime.enable();
+            const res = await withTimeout(client.Runtime.evaluate({
+                expression: `(() => {
+                    const root = document.getElementById("root");
+                    const fk = root && Object.keys(root).find(k => k.startsWith("__reactContainer") || k.startsWith("__reactFiber"));
+                    if (!fk) return null;
+                    const seen = new Set();
+                    const q = [root[fk]];
+                    let steps = 0;
+                    while (q.length && steps++ < 8000) {
+                        const n = q.shift();
+                        if (!n || seen.has(n)) continue;
+                        seen.add(n);
+                        const s = n.memoizedProps?.value?.store || n.memoizedProps?.store;
+                        if (s && typeof s.getState === "function") {
+                            const state = s.getState();
+                            if (state && state.trajectorySummaries) {
+                                const out = ((state) => { ${body} })(state);
+                                return JSON.stringify(out, (k, v) => typeof v === "bigint" ? Number(v) : v);
+                            }
+                        }
+                        if (n.child) q.push(n.child);
+                        if (n.sibling) q.push(n.sibling);
+                    }
+                    return null;
+                })()`,
+                returnByValue: true,
+            }), 4000, 'Evaluate timeout');
+            const raw = res?.result?.value;
+            if (typeof raw === 'string') return JSON.parse(raw);
+        } catch (e) {
+            console.debug(`[readAppState] ${e.message}`);
+        } finally {
+            try { if (client) await client.close(); } catch (_) {}
+        }
+    }
+    return null;
+}
+
+async function evaluateInApp(port, expression) {
+    const [target] = await resolveTargets(port, true);
+    if (!target) return null;
+    const client = await withTimeout(CDP({ target: target.webSocketDebuggerUrl }), 3000, 'CDP connect timeout');
+    try {
+        await client.Runtime.enable();
+        const res = await withTimeout(client.Runtime.evaluate({ expression, awaitPromise: true, returnByValue: true }), 5000, 'Evaluate timeout');
+        return res?.result?.value ?? null;
+    } finally {
+        try { await client.close(); } catch (_) {}
+    }
+}
+
+/** What the window shows: { path, search, threadId }. threadId is null on the "new chat" screen. */
+async function getScreen(port) {
+    const raw = await evaluateInApp(port, `JSON.stringify({ path: location.pathname, search: location.search })`);
+    if (!raw) return null;
+    const screen = JSON.parse(raw);
+    const m = screen.path.match(/\/c\/([0-9a-f-]{36})/i);
+    return { ...screen, threadId: m ? m[1] : null };
+}
+
+/** Bring back a screen read with getScreen, without reloading the page. */
+async function goToScreen(port, screen) {
+    return evaluateInApp(port, `(async () => {
+        const root = document.getElementById("root");
+        const fk = root && Object.keys(root).find(k => k.startsWith("__reactContainer") || k.startsWith("__reactFiber"));
+        const seen = new Set();
+        const q = [root && fk ? root[fk] : null];
+        let steps = 0;
+        while (q.length && steps++ < 6000) {
+            const n = q.shift();
+            if (!n || seen.has(n)) continue;
+            seen.add(n);
+            const v = n.memoizedProps && n.memoizedProps.value;
+            if (v && typeof v === "object" && typeof v.navigate === "function" && typeof v.buildLocation === "function") {
+                await v.navigate({
+                    to: ${JSON.stringify(screen.path)},
+                    search: Object.fromEntries(new URLSearchParams(${JSON.stringify(screen.search || '')})),
+                });
+                return true;
+            }
+            if (n.child) q.push(n.child);
+            if (n.sibling) q.push(n.sibling);
+        }
+        return false;
+    })()`);
+}
+
+/** Labels of all enabled models, e.g. ["Gemini Carbon (High)", ...], without opening the model menu. */
+async function getModelLabels(port) {
+    const labels = await readAppState(port, `
+        const cfgs = state.userStatus?.cascadeModelConfigData?.clientModelConfigs
+            || state.userStatus?.userStatus?.cascadeModelConfigData?.clientModelConfigs || [];
+        return cfgs.filter(c => c && c.label && !c.disabled).map(c => String(c.label));
+    `);
+    return Array.isArray(labels) ? labels : [];
+}
+
 let lastKnownModel = null;
 
 async function getCurrentModel(port) {
@@ -3453,6 +3569,10 @@ module.exports = {
     triggerModelMenu,
     getAvailableModels,
     selectModel,
+    getModelLabels,
+    readAppState,
+    getScreen,
+    goToScreen,
     getCurrentModel,
     getCurrentPermissionMode,
     selectPermissionMode,
@@ -4369,6 +4489,18 @@ async function selectModel(port, modelName, specificTargetId = null) {
                                    fullNorm === targetBaseNorm ||
                                    fullNorm.startsWith(targetBaseNorm);
                         });
+                    }
+
+                    // Step 2D: the app may add or drop a version number in its names
+                    if (!matchedItem) {
+                        const sameModel = ${sameModelIgnoringVersion.toString()};
+                        const rows = Array.from(new Set(candidateList.map(normalizeToRow))).filter(row => row && !isDisabledEl(row));
+                        const hits = rows.filter(row => {
+                            const baseEl = row.querySelector('[data-model-base]') || row;
+                            const name = baseEl.getAttribute('data-model-base') || row.getAttribute('data-model-label') || row.textContent;
+                            return sameModel(name, targetBase);
+                        });
+                        if (hits.length === 1) matchedItem = hits[0];
                     }
 
                     if (!matchedItem) {

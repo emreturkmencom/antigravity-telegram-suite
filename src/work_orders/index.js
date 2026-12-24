@@ -148,7 +148,7 @@ function startWorkOrders(bot, chatIds, options = {}) {
         }
     });
 
-    registerWorkOrdersUI(bot, { dir });
+    registerWorkOrdersUI(bot, { dir, getModelLabels: options && options.getModelLabels });
 
     return {
         dir,

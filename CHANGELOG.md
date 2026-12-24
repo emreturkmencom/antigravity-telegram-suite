@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Topics for pinned chats (`/topics on`, off by default):** every chat pinned in Antigravity gets its own topic in the private chat with the bot. Messages in a topic go only to that chat, and answers and questions come back to it, so several chats can work at the same time. Text, photos, voice, `/latest` and `/stop` work in a topic; everything else stays in the main chat. Unpinning a chat asks before its topic is deleted.
+
+### Fixed
+- **Model names without version numbers (Antigravity 2.43):** `/model`, `DEFAULT_MODEL` and work order desks find a model whether or not its name carries a version ("Gemini 4 Carbon" = "Gemini Carbon"). The bot now says so when a model no longer exists, and `/wo` offers the models the app has.
+
 ## [3.9.8] - 2026-12-14
 
 ### Fixed

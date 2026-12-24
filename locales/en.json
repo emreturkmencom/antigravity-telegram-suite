@@ -105,6 +105,7 @@
     "error": "❌ Error: {error}"
   },
   "new_chat": {
+    "default_model_missing": "⚠️ Default model \"{model}\" is not in the app any more. This chat uses {current}. Pick another one with /model.",
     "opened": "✅ New chat opened!",
     "not_found": "❌ New chat button not found.",
     "error": "❌ Error: {error}"
@@ -145,6 +146,7 @@
     "expired": "❌ Session expired, type /file to start again."
   },
   "menu": {
+    "topics_desc": "One topic per pinned chat (on / off)",
     "updated": "✅ Menu updated! You can see it from the ☰ menu at the bottom left.",
     "help_desc": "Show all available commands",
     "ask_desc": "Send a question to the agent",
@@ -644,5 +646,27 @@
   "table": {
     "image_placeholder": "📊 [Table {index} attached as image]",
     "image_caption": "📊 <b>Table {index}</b>{title}"
+  },
+  "topics": {
+    "status_on": "🧵 Topics are ON ({count}).\nEvery chat you pin in Antigravity gets its own topic here. Unpinned chats stay in the main chat.\nTurn off: /topics off",
+    "status_off": "🧵 Topics are OFF.\nWhen on, every chat you pin in Antigravity gets its own topic here, and you can use one while another is working.\nTurn on: /topics on",
+    "private_only": "🧵 Topics work only in the private chat with the bot, not in a group.",
+    "settings_failed": "⚠️ Topics could not be turned on in Telegram: {error}\nTurn them on in BotFather: Bot Settings.",
+    "create_failed": "⚠️ A topic could not be created: {error}\nI will keep trying.",
+    "intro": "📌 {name}\n📁 {workspace}\n\nWhat you write here goes only to this chat. Text, photos and voice work, and /latest and /stop.",
+    "main_chat_only": "{command} works only in the main chat. Here you can use text, photos, voice, /latest and /stop.",
+    "off_note": "🧵 Topics are off, so this message was not sent. Write in the main chat, or turn topics on there with /topics on.",
+    "unpinned_ask": "📍 This chat is no longer pinned in Antigravity. Delete this topic? The chat itself stays in Antigravity.",
+    "btn_delete": "🗑 Delete topic",
+    "btn_keep": "Keep",
+    "kept": "✅ Topic stays",
+    "not_confirmed": "⚠️ I could not confirm that your message reached the chat. Please check in Antigravity before sending it again.",
+    "chat_missing": "This chat could not be opened in Antigravity. It may have been deleted.",
+    "needs_agent_app": "Topics work with the Antigravity app, not with the IDE. Switch back with /app in the main chat.",
+    "card_in_app": "⏳ This chat is waiting for an approval that I cannot show here. Please answer it in Antigravity.",
+    "card_closed": "This question is no longer open.",
+    "card_changed": "The question has changed. Please answer the new one.",
+    "agent_error": "⚠️ The agent stopped with an error: {error}",
+    "error": "❌ {error}"
   }
 }

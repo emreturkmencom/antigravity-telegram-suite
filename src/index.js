@@ -11,7 +11,21 @@ const { config, isIDERunning, killIDE, cleanLockFile, launchIDE, getLastWorkspac
 
 // Initialize sleep prevention on macOS if enabled in .env
 initCaffeinate();
-const { isAgentWorking, getInteractiveModalState, interactWithModal, getFullLatestResponse, snapshotChatState, captureAgentScreenshot, captureFullIDEScreenshot, waitForAgentResponse, sendViaCDP, clickArtifactButton, triggerNewChat, triggerModelMenu, getAvailableModels, selectModel, getCurrentModel, getCurrentPermissionMode, selectPermissionMode, stopAgent, getQuota, getQuotaStructured, listWindows, setPreferredWindow, getPreferredWindow, getPreferredTargetId, getCachedWindows, closeWindow, closeAllEditors, listAgentThreads, switchAgentThread, renameAgentThread, setAgentThreadPinned, getActiveThreadId, getActiveThreadInfo, setActiveWorkspace, switchStandaloneWorkspace, listStandaloneWorkspaces, getLastResolvedThreadId, setLastResolvedThreadId, setOnThreadResolved } = require('./cdp_controller');
+const uiLock = require('./ui_lock');
+const cdpController = require('./cdp_controller');
+// These read or click the chat on screen, so they wait while a topic has its own chat in front
+const screenApi = uiLock.guard(cdpController, [
+    'isAgentWorking', 'getInteractiveModalState', 'interactWithModal', 'getFullLatestResponse',
+    'snapshotChatState', 'captureAgentScreenshot', 'captureFullIDEScreenshot', 'sendViaCDP',
+    'clickArtifactButton', 'triggerNewChat', 'triggerModelMenu', 'getAvailableModels',
+    'selectModel', 'getCurrentModel', 'getCurrentPermissionMode', 'selectPermissionMode',
+    'stopAgent', 'getQuota', 'getQuotaStructured', 'closeWindow',
+    'closeAllEditors', 'listAgentThreads', 'switchAgentThread', 'renameAgentThread',
+    'setAgentThreadPinned', 'getActiveThreadId', 'getActiveThreadInfo', 'switchStandaloneWorkspace',
+    'listStandaloneWorkspaces',
+    'dismissPopups',
+]);
+const { isAgentWorking, getInteractiveModalState, interactWithModal, getFullLatestResponse, snapshotChatState, captureAgentScreenshot, captureFullIDEScreenshot, waitForAgentResponse, sendViaCDP, clickArtifactButton, triggerNewChat, triggerModelMenu, getAvailableModels, selectModel, getModelLabels, getCurrentModel, getCurrentPermissionMode, selectPermissionMode, stopAgent, getQuota, getQuotaStructured, listWindows, setPreferredWindow, getPreferredWindow, getPreferredTargetId, getCachedWindows, closeWindow, closeAllEditors, listAgentThreads, switchAgentThread, renameAgentThread, setAgentThreadPinned, getActiveThreadId, getActiveThreadInfo, setActiveWorkspace, switchStandaloneWorkspace, listStandaloneWorkspaces, getLastResolvedThreadId, setLastResolvedThreadId, setOnThreadResolved } = screenApi;
 const { formatModalPrompt, stripReplyContextForModal } = require('./modal_utils');
 const { formatQuotaCardHtml } = require('./quota_formatter');
 const autoaccept = require('./autoaccept');
@@ -25,6 +39,7 @@ const accountManager = require('./account_manager');
 const { ensureMemoryConvention } = require('./memory_convention');
 const DriverFactory = require('./drivers');
 const telegraphPublisher = require('./telegraph_publisher');
+const { createTopics } = require('./topics');
 
 let scheduleClient = null;
 try {
@@ -189,6 +204,43 @@ function checkAuth(ctx, next) {
 }
 
 bot.use(checkAuth);
+
+// ===== TOPICS (one Telegram topic per pinned chat, off by default) =====
+// Topics exist only in the private chat with the bot, so a group in ALLOWED_CHAT_ID never gets them.
+const topicsChatId = ALLOWED_CHAT_IDS.find(id => Number(id) > 0);
+const topics = topicsChatId ? createTopics({
+    telegram: bot.telegram,
+    chatId: topicsChatId,
+    cdp: cdpController,
+    port: () => CDP_PORT,
+    t,
+    sendLong: (...args) => sendLongMessage(...args),
+    toHtml: (text) => markdownToTelegramHtml(text),
+    react: (ctx) => setReaction(ctx, REACTION.THINKING),
+    quote: (ctx) => extractQuotedContext(ctx),
+    ensureReady: () => ensureCdpReady({ port: CDP_PORT, app: config.preferredApp || 'agent' }),
+    isAgentApp: () => (process.env.ANTIGRAVITY_PREFERRED_APP || 'agent').toLowerCase() === 'agent',
+    windowTaken: () => {
+        if (!workOrdersManager || !workOrdersManager.shouldQueueUserChat()) return null;
+        const { s } = require('./work_orders/strings');
+        return s('desk_uses_window', { desk: (workOrdersManager.getActiveOrder() || {}).desk || '' });
+    },
+    isBotCommand: (name) => KNOWN_BOT_COMMANDS.has(name) || getMenuCommands().some(c => c.command === name),
+    onUse: (conversationId) => watchArtifacts(conversationId),
+    onActivity: () => { if (workOrdersManager) workOrdersManager.recordUserActivity(); },
+}) : null;
+if (topics) bot.use(topics.middleware);
+
+bot.command('topics', async (ctx) => {
+    if (!topics) return ctx.reply(t('topics.private_only'));
+    const arg = (ctx.message.text.split(/\s+/)[1] || '').toLowerCase();
+    if (arg === 'on' || arg === 'off') {
+        updateEnvFile('TOPICS_ENABLED', arg === 'on' ? 'true' : 'false');
+        if (arg === 'on') await topics.start();
+        else topics.stop();
+    }
+    return ctx.reply(t(topics.isEnabled() ? 'topics.status_on' : 'topics.status_off', { count: topics.count() }));
+});
 
 // Fix for Issue #31: Prevent menu emojis and bare numbers from fanning out to all bots in a group
 bot.use((ctx, next) => {
@@ -686,7 +738,7 @@ async function sendRenderedTableImage({ ctx = null, telegram = null, chatId = nu
 }
 
 // Helper: Send long messages safely within Telegram's 4096 char limit
-async function sendLongMessage(ctx, text, prefix = '', buttons = null, replyToMsgId = null) {
+async function sendLongMessage(ctx, text, prefix = '', buttons = null, replyToMsgId = null, topicConversationId = null) {
     const MAX_LEN = 3500;
     
     // Extract file links: e.g. [task.md](file:///C:/Users/...)
@@ -713,7 +765,7 @@ async function sendLongMessage(ctx, text, prefix = '', buttons = null, replyToMs
         }
     }
 
-    const conversationId = getLastResolvedThreadId();
+    const conversationId = topicConversationId || getLastResolvedThreadId();
     const artifactButtons = getArtifactButtons(conversationId);
     
     let finalButtons = buttons;
@@ -850,7 +902,7 @@ async function sendLongMessage(ctx, text, prefix = '', buttons = null, replyToMs
             }
         }
 
-        if (trackedLastMsgId) {
+        if (trackedLastMsgId && !topicConversationId) {
             lastSentMessageIdMap.set(ctx.chat.id, {
                 messageId: trackedLastMsgId,
                 chatId: ctx.chat.id,
@@ -1833,6 +1885,13 @@ bot.action(/^sch_del_(.+)$/, async (ctx) => {
     }
 });
 
+async function applyDefaultModel(ctx) {
+    const wanted = process.env.DEFAULT_MODEL;
+    if (await selectModel(CDP_PORT, wanted)) return;
+    const current = await getCurrentModel(CDP_PORT).catch(() => null);
+    await ctx.reply(t('new_chat.default_model_missing', { model: wanted, current: current || '?' }));
+}
+
 bot.command('new', async (ctx) => {
     console.log('[/new] Command triggered');
     try {
@@ -1842,7 +1901,7 @@ bot.command('new', async (ctx) => {
             ctx.reply(t('new_chat.opened'));
             if (process.env.DEFAULT_MODEL) {
                 setTimeout(() => {
-                    selectModel(CDP_PORT, process.env.DEFAULT_MODEL).catch(()=>{});
+                    applyDefaultModel(ctx).catch(()=>{});
                 }, 1500);
             }
         } else {
@@ -2590,6 +2649,8 @@ function watchArtifacts(conversationId, retry = 0) {
                             console.log(`[Telegraph Watcher] Published ${normalizedFilename} to ${url}`);
                             
                             // Send/update Telegram message with link
+                            // A chat with a topic gets the link as a button under its next answer (getArtifactButtons)
+                            if (topics && topics.topicOf(conversationId)) return;
                             const lastMsg = lastSentMessageIdMap.get('current') || Array.from(lastSentMessageIdMap.values()).pop();
                             if (lastMsg && lastMsg.messageId) {
                                 const lookupChatId = lastMsg.chatId;
@@ -2618,8 +2679,10 @@ function watchArtifacts(conversationId, retry = 0) {
                             const rawContent = fs.readFileSync(resolvedFilePath, 'utf-8');
                             const inlineKeyboard = [[{ text: '📄 Download File', callback_data: `ff_${pathId}` }]];
 
-                            for (const chatId of ALLOWED_CHAT_IDS) {
-                                await sendFormattedTelegramMessage(bot, chatId, title, rawContent, inlineKeyboard).catch(err => {
+                            const topicCtx = topics && topics.ctxFor(conversationId);
+                            const topicBot = topicCtx && { telegram: { sendMessage: (_, text, opts) => topicCtx.reply(text, opts) } };
+                            for (const chatId of topicCtx ? [topicsChatId] : ALLOWED_CHAT_IDS) {
+                                await sendFormattedTelegramMessage(topicBot || bot, chatId, title, rawContent, inlineKeyboard).catch(err => {
                                     console.error(`[Artifact Watcher] Failed to send artifact to ${chatId}:`, err.message);
                                 });
                             }
@@ -4177,7 +4240,7 @@ bot.action(/ws_(.+)/, (ctx) => {
 });
 
 // ===== WORK ORDERS (on by default; WORK_ORDERS_ENABLED=false turns it off) =====
-let workOrdersManager = require('./work_orders').startWorkOrders(bot, ALLOWED_CHAT_IDS);
+let workOrdersManager = require('./work_orders').startWorkOrders(bot, ALLOWED_CHAT_IDS, { getModelLabels: () => getModelLabels(CDP_PORT) });
 bot.command('cancel', (ctx) => ctx.reply(t('agents.rename_cancelled')));
 
 // ===== PROJECT MEMORY =====
@@ -4873,6 +4936,7 @@ function getMenuCommands() {
         { command: 'rename', description: t('menu.rename_desc') || 'Rename the active conversation' },
         { command: 'pin', description: t('menu.pin_desc') || 'Pin the active conversation' },
         { command: 'unpin', description: t('menu.unpin_desc') || 'Unpin the active conversation' },
+        { command: 'topics', description: t('menu.topics_desc') },
         { command: 'wo', description: t('menu.wo_desc') || 'Manage Work Orders & specialist desks' },
         { command: 'wo_stop', description: t('menu.wo_stop_desc') || 'Stop running Work Order(s)' },
         { command: 'caffeinate', description: t('menu.caffeinate_desc') || 'Toggle macOS sleep prevention' }
@@ -5530,7 +5594,7 @@ let isAgentBusy = false;
         'version', 'menu', 'app', 'fix_shortcuts', 'restart', 'goal', 'plan', 'schedule_task', 'schedule_setup',
         'schedule_list', 'schedule_add', 'schedule_del', 'schedule_status', 'login', 'logincode', 'accounts',
         'switchacc', 'getinfo', 'delacc', 'gettask', 'getplan', 'getwalk', 'watcher', 'turbo', 'mode', 'permissions', 'panel', 'ask',
-        'wo', 'wo_stop', 'rename', 'pin', 'unpin', 'cancel'
+        'wo', 'wo_stop', 'rename', 'pin', 'unpin', 'cancel', 'topics'
     ]);
 
     bot.on('text', async (ctx, next) => {
@@ -5670,6 +5734,7 @@ let isAgentBusy = false;
 const mediaGroupCache = new Map();
 
 async function processAgentRequest(ctx, query, explicitTargetId, explicitThreadName, originalCaption, explicitThreadId = null, explicitWorkspaceName = null) {
+    if (topics && await topics.sendFrom(ctx, query)) return;
     isAgentBusy = true;
     if (global.__taskWatcher) global.__taskWatcher.setBusy(true);
     try {
@@ -5924,7 +5989,7 @@ async function init() {
 
     // App updates bring announcement/tip cards and first-run panels that block
     // clicks; sweep them shortly after start and every 2 minutes.
-    const { dismissPopups } = require('./cdp_controller');
+    const { dismissPopups } = screenApi;
     setTimeout(() => dismissPopups(CDP_PORT).catch(() => {}), 15000);
     setInterval(() => dismissPopups(CDP_PORT).catch(() => {}), 120000);
 
@@ -5940,6 +6005,7 @@ async function init() {
     const taskWatcher = new TaskWatcher({
         appDataName,
         onNotification: async ({ conversationId, text, type }) => {
+            if (topics && topics.topicOf(conversationId)) return; // its topic already gets it
             console.log(`[TaskWatcher] 📬 Proactive notification (${type}, conv: ${conversationId?.substring(0, 8)}, ${text.length} chars)`);
 
             let processedText = text;
@@ -6092,12 +6158,15 @@ async function init() {
 
     // Wire thread resolution events to TaskWatcher and Artifact Watcher
     setOnThreadResolved((threadId) => {
+        if (topics && topics.isOnScreen()) return; // only for a few seconds, the active chat stays the same
         taskWatcher.setActiveConversation(threadId);
         watchArtifacts(threadId);
     });
 
     // Expose taskWatcher globally so text handler can set busy/idle
     global.__taskWatcher = taskWatcher;
+
+    if (topics && process.env.TOPICS_ENABLED === 'true') topics.start().catch(e => console.error('[topics]', e.message));
 
     // Start watching the current active/last resolved thread immediately upon bot startup
     const initialThreadId = getLastResolvedThreadId();

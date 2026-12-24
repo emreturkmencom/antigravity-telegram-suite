@@ -105,6 +105,7 @@
     "error": "❌ Error: {error}"
   },
   "new_chat": {
+    "default_model_missing": "⚠️ El modelo predeterminado \"{model}\" ya no está en la app. Este chat usa {current}. Elige otro con /model.",
     "opened": "✅ ¡Nuevo chat abierto!",
     "not_found": "❌ Botón de nuevo chat no encontrado.",
     "error": "❌ Error: {error}"
@@ -145,6 +146,7 @@
     "expired": "❌ La sesión ha expirado, escribe /file para empezar de nuevo."
   },
   "menu": {
+    "topics_desc": "Un tema por chat fijado (on / off)",
     "updated": "✅ ¡Menú actualizado! Puedes verlo desde el botón ☰ abajo a la izquierda.",
     "help_desc": "Muestra todos los comandos disponibles",
     "ask_desc": "Enviar una pregunta al agente",
@@ -644,5 +646,27 @@
   "table": {
     "image_placeholder": "📊 [Tabla {index} adjunta como imagen]",
     "image_caption": "📊 <b>Tabla {index}</b>{title}"
+  },
+  "topics": {
+    "status_on": "🧵 Los temas están ACTIVADOS ({count}).\nCada chat que fijas en Antigravity tiene su propio tema aquí. Los demás siguen en el chat principal.\nDesactivar: /topics off",
+    "status_off": "🧵 Los temas están DESACTIVADOS.\nAl activarlos, cada chat que fijas en Antigravity tiene su propio tema aquí y puedes usar uno mientras otro trabaja.\nActivar: /topics on",
+    "private_only": "🧵 Los temas solo funcionan en el chat privado con el bot, no en grupos.",
+    "settings_failed": "⚠️ No se pudieron activar los temas en Telegram: {error}\nActívalos en BotFather: Bot Settings.",
+    "create_failed": "⚠️ No se pudo crear un tema: {error}\nSeguiré intentándolo.",
+    "intro": "📌 {name}\n📁 {workspace}\n\nLo que escribas aquí va solo a este chat. Funcionan texto, fotos y voz, además de /latest y /stop.",
+    "main_chat_only": "{command} solo funciona en el chat principal. Aquí puedes usar texto, fotos, voz, /latest y /stop.",
+    "off_note": "🧵 Los temas están desactivados, así que este mensaje no se envió. Escribe en el chat principal o actívalos allí con /topics on.",
+    "unpinned_ask": "📍 Este chat ya no está fijado en Antigravity. ¿Eliminar este tema? El chat sigue en Antigravity.",
+    "btn_delete": "🗑 Eliminar tema",
+    "btn_keep": "Conservar",
+    "kept": "✅ El tema se conserva",
+    "not_confirmed": "⚠️ No pude confirmar que tu mensaje llegó al chat. Compruébalo en Antigravity antes de enviarlo de nuevo.",
+    "chat_missing": "No se pudo abrir este chat en Antigravity. Puede que se haya eliminado.",
+    "needs_agent_app": "Los temas funcionan con la app Antigravity, no con el IDE. Vuelve a ella con /app en el chat principal.",
+    "card_in_app": "⏳ Este chat espera una aprobación que no puedo mostrar aquí. Respóndela en Antigravity.",
+    "card_closed": "Esta pregunta ya no está abierta.",
+    "card_changed": "La pregunta ha cambiado. Responde a la nueva.",
+    "agent_error": "⚠️ El agente se detuvo con un error: {error}",
+    "error": "❌ {error}"
   }
 }

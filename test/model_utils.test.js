@@ -150,3 +150,16 @@ try {
     console.error(err);
     process.exit(1);
 }
+
+// Version numbers in names come and go between app versions
+{
+    const { sameModelIgnoringVersion: same } = require('../src/model_utils');
+    assert.strictEqual(same('Gemini 4 Carbon', 'Gemini Carbon'), true);
+    assert.strictEqual(same('Gemini Carbon', 'Gemini 4 Carbon'), true);
+    assert.strictEqual(same('Gemini Carbon', 'gemini carbon'), true);
+    assert.strictEqual(same('Gemini 3.5 Flash', 'Gemini Carbon'), false);
+    assert.strictEqual(same('Claude Opus 4.6', 'Claude Opus 5.5'), false, 'different versions are different models');
+    assert.strictEqual(same('Gemini 3 Carbon', 'Gemini 4 Carbon'), false);
+    assert.strictEqual(same('', 'Gemini Carbon'), false);
+    console.log('✓ sameModelIgnoringVersion');
+}

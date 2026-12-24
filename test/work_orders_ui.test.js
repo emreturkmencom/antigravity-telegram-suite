@@ -111,8 +111,24 @@ async function run() {
     assert.strictEqual(desks.readDeskConfig(dir, 'yorum-masasi').approval, 'auto');
     await press('wom:m:yorum-masasi');
     assert(/Model/.test(last()));
-    await press('wom:ms:yorum-masasi:2'); // Gemini 3.8 Flash (High)
-    assert.strictEqual(desks.readDeskConfig(dir, 'yorum-masasi').model, 'Gemini 3.8 Flash (High)');
+    await press('wom:ms:yorum-masasi:2'); // Gemini Helium (High)
+    assert.strictEqual(desks.readDeskConfig(dir, 'yorum-masasi').model, 'Gemini Helium (High)');
+
+    // Buttons follow the app's live model list when it is reachable
+    {
+        const labels = ['Gemini Carbon (Low)', 'Gemini Carbon (High)', 'Orchestrator (Neon)', 'Claude Opus 5.5 (High)'];
+        const live = desks.presetsFromLabels(labels);
+        assert.deepStrictEqual(live.map(p => p.value), [null, 'Gemini Carbon (High)', 'Orchestrator (Neon)', 'Claude Opus 5.5 (High)']);
+        assert.deepStrictEqual(desks.presetsFromLabels(['Claude Opus 5.5 (High)'])[1].key, live[3].key, 'a key must not depend on the list order');
+        assert.strictEqual(desks.presetsFromLabels([]), desks.MODEL_PRESETS, 'app closed: fixed buttons');
+        const liveBot = fakeBot();
+        registerWorkOrdersUI(liveBot, { dir, getModelLabels: async () => labels });
+        const data = `wom:ms:yorum-masasi:${live[1].key}`;
+        assert(Buffer.byteLength(`wom:ms:${'x'.repeat(32)}:${live[1].key}`) <= 64);
+        const hit = liveBot.actions.find(([re]) => re.test(data));
+        await hit[1](makeCtx([], { match: data.match(hit[0]) }));
+        assert.strictEqual(desks.readDeskConfig(dir, 'yorum-masasi').model, 'Gemini Carbon (High)');
+    }
     await press('wom:mc:yorum-masasi');
     await say('Claude Opus 5.5 (High)');
     assert.strictEqual(desks.readDeskConfig(dir, 'yorum-masasi').model, 'Claude Opus 5.5 (High)');

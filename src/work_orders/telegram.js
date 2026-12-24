@@ -25,7 +25,7 @@ function extractInlineModelArg(rawOrderText) {
     return { model: (m[1] || m[2] || m[3] || '').trim() || null, body: m[4] };
 }
 
-function registerWorkOrdersUI(bot, { dir }) {
+function registerWorkOrdersUI(bot, { dir, getModelLabels = null }) {
     const flows = new Map(); // chatId -> { flow, step, desk, expires }
 
     const setFlow = (chatId, flow) => flows.set(chatId, { ...flow, expires: Date.now() + FLOW_TTL_MS });
@@ -77,11 +77,16 @@ function registerWorkOrdersUI(bot, { dir }) {
         ]));
     };
 
-    const modelPickerView = (ctx, desk) => {
+    const modelPresets = async () => {
+        const labels = getModelLabels ? await getModelLabels().catch(() => []) : [];
+        return desks.presetsFromLabels(labels);
+    };
+
+    const modelPickerView = async (ctx, desk) => {
         if (!desks.deskExists(dir, desk)) return ctx.reply(s('desk_not_found', { desk }));
         const cfg = desks.readDeskConfig(dir, desk);
         const cur = cfg.model || null;
-        const rows = desks.MODEL_PRESETS.map(p => {
+        const rows = (await modelPresets()).map(p => {
             const baseText = p.value ? p.label : s('btn_model_default');
             const isSelected = (!cur && !p.value) || (cur && p.value && cur.toLowerCase() === p.value.toLowerCase());
             return [[isSelected ? `${baseText} ✅` : baseText, `wom:ms:${desk}:${p.key}`]];
@@ -161,9 +166,9 @@ function registerWorkOrdersUI(bot, { dir }) {
 
     act(/^wom:m:([a-z0-9][a-z0-9._-]{0,31})$/, (ctx, m) => modelPickerView(ctx, m[1]));
 
-    act(/^wom:ms:([a-z0-9][a-z0-9._-]{0,31}):(\d+)$/, (ctx, m) => {
+    act(/^wom:ms:([a-z0-9][a-z0-9._-]{0,31}):(\d+)$/, async (ctx, m) => {
         const desk = m[1];
-        const preset = desks.MODEL_PRESETS.find(p => p.key === m[2]);
+        const preset = [...await modelPresets(), ...desks.MODEL_PRESETS].find(p => p.key === m[2]);
         if (!desks.deskExists(dir, desk) || !preset) return ctx.reply(s('desk_not_found', { desk }));
         const cfg = desks.setDeskModel(dir, desk, preset.value);
         return ctx.reply(s('model_set', { desk, model: modelLabel(cfg.model) }), kb([

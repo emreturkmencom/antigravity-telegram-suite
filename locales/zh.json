@@ -105,6 +105,7 @@
     "error": "❌ 错误：{error}"
   },
   "new_chat": {
+    "default_model_missing": "⚠️ 应用中已没有默认模型“{model}”。此对话使用 {current}。可用 /model 选择其他模型。",
     "opened": "✅ 已打开新聊天！",
     "not_found": "❌ 未找到新聊天按钮。",
     "error": "❌ 错误：{error}"
@@ -145,6 +146,7 @@
     "expired": "❌ 会话已过期，请输入 /file 重新开始。"
   },
   "menu": {
+    "topics_desc": "每个置顶对话一个话题 (on / off)",
     "updated": "✅ 菜单已更新！你可以从左下角 ☰ 菜单看到它。",
     "help_desc": "显示所有可用命令",
     "ask_desc": "向 Agent 发送问题",
@@ -644,5 +646,27 @@
   "table": {
     "image_placeholder": "📊 [表格 {index} 已作为图片附在下方]",
     "image_caption": "📊 <b>表格 {index}</b>{title}"
+  },
+  "topics": {
+    "status_on": "🧵 话题已开启（{count}）。\n在 Antigravity 中置顶的每个对话在这里都有自己的话题，未置顶的对话留在主聊天。\n关闭：/topics off",
+    "status_off": "🧵 话题已关闭。\n开启后，在 Antigravity 中置顶的每个对话都有自己的话题，一个在工作时可以使用另一个。\n开启：/topics on",
+    "private_only": "🧵 话题只能在与机器人的私聊中使用，不能在群组中使用。",
+    "settings_failed": "⚠️ 无法在 Telegram 中开启话题：{error}\n请在 BotFather 中开启：Bot Settings。",
+    "create_failed": "⚠️ 无法创建话题：{error}\n我会继续尝试。",
+    "intro": "📌 {name}\n📁 {workspace}\n\n在这里写的内容只会发送到此对话。可以使用文字、照片、语音以及 /latest 和 /stop。",
+    "main_chat_only": "{command} 只能在主聊天中使用。这里可以使用文字、照片、语音、/latest 和 /stop。",
+    "off_note": "🧵 话题已关闭，此消息未发送。请在主聊天中书写，或在那里用 /topics on 开启。",
+    "unpinned_ask": "📍 此对话在 Antigravity 中已取消置顶。要删除此话题吗？对话本身会保留在 Antigravity 中。",
+    "btn_delete": "🗑 删除话题",
+    "btn_keep": "保留",
+    "kept": "✅ 话题已保留",
+    "not_confirmed": "⚠️ 无法确认消息已到达对话。重新发送前请在 Antigravity 中检查。",
+    "chat_missing": "无法在 Antigravity 中打开此对话，可能已被删除。",
+    "needs_agent_app": "话题适用于 Antigravity 应用，不适用于 IDE。请在主聊天中用 /app 切换回来。",
+    "card_in_app": "⏳ 此对话正在等待一个我无法在这里显示的批准，请在 Antigravity 中回答。",
+    "card_closed": "此问题已不再开放。",
+    "card_changed": "问题已更改，请回答新问题。",
+    "agent_error": "⚠️ 代理因错误停止：{error}",
+    "error": "❌ {error}"
   }
 }
